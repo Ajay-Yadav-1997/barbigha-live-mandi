@@ -55,6 +55,9 @@ class MarketplaceTest extends TestCase
 
     public function test_farmer_can_list_crop_and_complete_offer_transaction(): void
     {
+        Storage::fake('s3');
+        config(['filesystems.upload_disk' => 's3']);
+
         $farmer = User::factory()->create([
             'role' => 'farmer',
             'district' => 'Sheikhpura',
@@ -66,10 +69,21 @@ class MarketplaceTest extends TestCase
             'quantity_quintal' => 10,
             'village' => 'Barbigha',
             'expected_price' => 2000,
+            'photo' => UploadedFile::fake()->create('wheat.jpg', 10, 'image/jpeg'),
         ])->assertRedirect();
 
         $listing = CropListing::query()->firstOrFail();
         $this->assertSame('listed', $listing->status);
+        Storage::disk('s3')->assertExists($listing->photo_path);
+
+        $photoUrl = Storage::disk('s3')->url($listing->photo_path);
+        $this->get('/market')
+            ->assertOk()
+            ->assertSee($photoUrl)
+            ->assertSee('Photo of Wheat', false);
+        $this->get(route('listings.show', $listing))
+            ->assertOk()
+            ->assertSee($photoUrl);
 
         $buyer = User::factory()->create(['role' => 'buyer']);
 
@@ -112,6 +126,68 @@ class MarketplaceTest extends TestCase
             ->assertSee('The buyer pays the full approved delivery fee');
     }
 
+    public function test_crop_photo_is_required_for_web_listing(): void
+    {
+        $farmer = User::factory()->create(['role' => 'farmer']);
+
+        $this->actingAs($farmer)->post('/listings', [
+            'crop_name' => 'Wheat',
+            'quantity_quintal' => 5,
+            'village' => 'Barbigha',
+        ])->assertSessionHasErrors('photo');
+
+        $this->assertDatabaseCount('crop_listings', 0);
+    }
+
+    public function test_buyer_can_manage_only_approved_drivers_in_their_roster(): void
+    {
+        $buyer = User::factory()->create(['role' => 'buyer']);
+        $driver = User::factory()->create([
+            'role' => 'delivery_partner',
+            'phone' => '9876543212',
+            'is_verified' => true,
+            'is_active' => true,
+        ]);
+        $unapprovedDriver = User::factory()->create([
+            'role' => 'delivery_partner',
+            'phone' => '9876543213',
+            'is_verified' => false,
+            'is_active' => true,
+        ]);
+
+        $this->actingAs($buyer)
+            ->post(route('driver-roster.store'), ['phone' => $unapprovedDriver->phone])
+            ->assertSessionHasErrors('phone');
+
+        $this->actingAs($buyer)
+            ->post(route('driver-roster.store'), ['phone' => $driver->phone])
+            ->assertRedirect(route('driver-roster.index'));
+
+        $this->assertDatabaseHas('dealer_delivery_drivers', [
+            'dealer_id' => $buyer->id,
+            'driver_id' => $driver->id,
+        ]);
+
+        $otherBuyer = User::factory()->create(['role' => 'buyer']);
+        $this->actingAs($otherBuyer)
+            ->delete(route('driver-roster.destroy', $driver))
+            ->assertNotFound();
+
+        $this->actingAs($buyer)
+            ->get(route('driver-roster.index'))
+            ->assertOk()
+            ->assertSee($driver->name);
+
+        $this->actingAs($buyer)
+            ->delete(route('driver-roster.destroy', $driver))
+            ->assertRedirect(route('driver-roster.index'));
+
+        $this->assertDatabaseMissing('dealer_delivery_drivers', [
+            'dealer_id' => $buyer->id,
+            'driver_id' => $driver->id,
+        ]);
+    }
+
     public function test_unauthenticated_api_writes_return_401(): void
     {
         $this->postJson('/api/listings', [])->assertUnauthorized();
@@ -152,11 +228,25 @@ class MarketplaceTest extends TestCase
         $buyer = User::factory()->create(['role' => 'buyer']);
         $driver = User::factory()->create([
             'role' => 'delivery_partner',
+            'phone' => '9876543214',
             'is_verified' => true,
             'vehicle_type' => 'Pickup',
             'vehicle_registration' => 'BR-01-1234',
         ]);
         $transaction = $this->createAcceptedTransaction($farmer, $buyer);
+
+        $this->actingAs($buyer)
+            ->post(route('transactions.delivery.quote', $transaction), [
+                'delivery_partner_id' => $driver->id,
+                'delivery_destination' => 'Barbigha',
+                'delivery_distance_km' => 12.5,
+                'delivery_rate_per_km' => 30,
+            ])
+            ->assertNotFound();
+
+        $this->actingAs($buyer)
+            ->post(route('driver-roster.store'), ['phone' => $driver->phone])
+            ->assertRedirect(route('driver-roster.index'));
 
         $this->actingAs($buyer)
             ->post(route('transactions.delivery.quote', $transaction), [
@@ -545,6 +635,7 @@ class MarketplaceTest extends TestCase
     public function test_buyer_records_driver_payment_only_after_delivery_proof(): void
     {
         Storage::fake('public');
+        config(['filesystems.upload_disk' => 'public']);
 
         $farmer = User::factory()->create(['role' => 'farmer']);
         $buyer = User::factory()->create(['role' => 'buyer']);

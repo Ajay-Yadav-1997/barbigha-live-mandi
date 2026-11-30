@@ -32,6 +32,11 @@
     <div class="grid" style="margin-top:20px">
         @forelse ($listings as $listing)
             <a class="listing-card" href="{{ route('listings.show', $listing) }}">
+                @if ($listing->photo_url)
+                    <img class="crop-photo" src="{{ $listing->photo_url }}" alt="Photo of {{ $listing->crop_name }}" loading="lazy">
+                @else
+                    <div class="crop-photo-placeholder">No crop photo available</div>
+                @endif
                 <h3>{{ $listing->crop_name }}</h3>
                 <p class="listing-location">{{ $listing->village }}, {{ $listing->district }} · {{ $listing->farmer->name }}</p>
                 <div class="listing-meta">

@@ -115,7 +115,7 @@
         <aside class="sidebar">
             <a class="admin-brand" href="{{ route('admin.dashboard') }}">
                 <span class="brand-mark">B</span>
-                <span>Barbigha Mandi<small>ADMIN CONTROL CENTER</small></span>
+                <span>Bihar Local Live Mandi<small>ADMIN CONTROL CENTER</small></span>
             </a>
             <p class="nav-label">Workspace</p>
             <nav class="admin-nav" aria-label="Admin navigation">
@@ -138,7 +138,7 @@
         <div class="admin-main">
             <header class="topbar">
                 <div>
-                    <span class="eyebrow">Barbigha Live Mandi · Operations</span>
+                    <span class="eyebrow">Bihar Local Live Mandi · Operations</span>
                     <h1>@yield('heading', 'Admin overview')</h1>
                 </div>
                 <a class="topbar-link" href="{{ route('home') }}">View marketplace ↗</a>

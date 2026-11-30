@@ -51,6 +51,9 @@
         .filters .field { min-width:190px; flex:1; margin:0; }
         .listing-card { display:block; padding:20px; border:1px solid var(--line); border-radius:16px; background:white; transition:transform .15s,border-color .15s; }
         .listing-card:hover { transform:translateY(-2px); border-color:#a8c494; }
+        .crop-photo { display:block; width:100%; aspect-ratio:4/3; margin:0 0 16px; border-radius:12px; object-fit:cover; background:#edf3e6; }
+        .crop-photo-detail { max-height:460px; }
+        .crop-photo-placeholder { display:grid; aspect-ratio:4/3; place-items:center; margin:0 0 16px; border-radius:12px; background:#edf3e6; color:var(--muted); font-size:13px; }
         .listing-location { margin:0; font-size:13px; color:var(--muted); }
         .listing-meta { display:flex; justify-content:space-between; gap:10px; margin-top:17px; padding-top:13px; border-top:1px solid #edf0e9; font-size:13px; }
         .price { color:var(--green); font-weight:800; }
@@ -104,7 +107,7 @@
     <header class="shell topbar">
         <a class="brand" href="{{ route('home') }}">
             <span class="brand-mark">B</span>
-            <span>Barbigha Live Mandi<small>डिजिटल मंडी • स्मार्ट बाज़ार • विकसित बरबीघा</small></span>
+            <span>Bihar Local Live Mandi<small>डिजिटल मंडी • स्मार्ट बाज़ार • समृद्ध बिहार</small></span>
         </a>
         <nav class="nav" aria-label="Main navigation">
             <a href="{{ route('home') }}">होम</a>
@@ -143,7 +146,7 @@
         @yield('content')
     </main>
 
-    <footer class="shell">Barbigha Live Mandi · किसानों और खरीदारों का स्थानीय बाज़ार</footer>
+    <footer class="shell">Bihar Local Live Mandi · किसानों और खरीदारों का स्थानीय बाज़ार</footer>
     @auth
         <nav class="mobile-nav" aria-label="मोबाइल नेविगेशन">
             <a href="{{ route('home') }}"><span>⌂</span><span>होम</span></a>

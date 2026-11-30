@@ -29,7 +29,7 @@
                                 <span class="secondary-cell">{{ strtoupper($transaction->delivery_payment_method) }} · {{ $transaction->delivery_payment_reference ?: 'No reference recorded' }}</span>
                             @endif
                             @if ($transaction->delivery_proof_path)
-                                <span class="secondary-cell"><a class="panel-link" href="{{ asset('storage/'.$transaction->delivery_proof_path) }}" target="_blank" rel="noopener">View delivery proof ↗</a></span>
+                                <span class="secondary-cell"><a class="panel-link" href="{{ \Illuminate\Support\Facades\Storage::disk(config('filesystems.upload_disk'))->url($transaction->delivery_proof_path) }}" target="_blank" rel="noopener">View delivery proof ↗</a></span>
                             @endif
                         </td>
                     </tr>

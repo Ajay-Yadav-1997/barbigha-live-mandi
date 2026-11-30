@@ -15,6 +15,11 @@
     <div class="grid">
         <section class="card">
             <h2>Crop details</h2>
+            @if ($listing->photo_url)
+                <img class="crop-photo crop-photo-detail" src="{{ $listing->photo_url }}" alt="Photo of {{ $listing->crop_name }}">
+            @else
+                <p class="muted">No crop photo is available for this listing.</p>
+            @endif
             <p><strong>Quantity:</strong> {{ $listing->quantity_quintal }} quintal</p>
             @if ($listing->crop_type)
                 <p><strong>Variety:</strong> {{ $listing->crop_type }}</p>

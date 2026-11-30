@@ -3,6 +3,7 @@
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\AdminController;
 use App\Http\Controllers\Api\DeliveryTrackingController;
+use App\Http\Controllers\DealerDriverController;
 use App\Http\Controllers\MarketplaceController;
 use Illuminate\Support\Facades\Route;
 
@@ -24,6 +25,11 @@ Route::middleware('auth')->post('/logout', [AuthController::class, 'logout'])->n
 
 Route::middleware(['auth', 'active.account'])->group(function () {
     Route::get('/dashboard', [MarketplaceController::class, 'dashboard'])->name('dashboard');
+    Route::get('/driver-roster', [DealerDriverController::class, 'index'])->name('driver-roster.index');
+    Route::post('/driver-roster', [DealerDriverController::class, 'store'])->name('driver-roster.store');
+    Route::delete('/driver-roster/{driver}', [DealerDriverController::class, 'destroy'])
+        ->whereNumber('driver')
+        ->name('driver-roster.destroy');
     Route::get('/listings/create', [MarketplaceController::class, 'createListing'])->name('listings.create');
     Route::post('/listings', [MarketplaceController::class, 'storeListing'])->name('listings.store');
     Route::post('/listings/{listing}/cancel', [MarketplaceController::class, 'cancelListing'])->name('listings.cancel');

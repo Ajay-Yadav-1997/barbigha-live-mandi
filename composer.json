@@ -1,15 +1,16 @@
 {
     "$schema": "https://getcomposer.org/schema.json",
-    "name": "laravel/laravel",
+    "name": "bihar-local-live-mandi/backend",
     "type": "project",
-    "description": "The skeleton application for the Laravel framework.",
+    "description": "Bihar Local Live Mandi backend marketplace application.",
     "keywords": ["laravel", "framework"],
     "license": "MIT",
     "require": {
         "php": "^8.2",
         "laravel/framework": "^12.0",
         "laravel/sanctum": "^4.5",
-        "laravel/tinker": "^2.10.1"
+        "laravel/tinker": "^2.10.1",
+        "league/flysystem-aws-s3-v3": "^3.29"
     },
     "require-dev": {
         "fakerphp/faker": "^1.23",

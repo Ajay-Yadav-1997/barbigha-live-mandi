@@ -6,9 +6,12 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Support\Facades\Storage;
 
 class CropListing extends Model
 {
+    protected $appends = ['photo_url'];
+
     protected $fillable = [
         'farmer_id', 'crop_name', 'crop_type', 'quantity_quintal',
         'village', 'district', 'photo_path', 'expected_price',
@@ -61,5 +64,12 @@ class CropListing extends Model
     public function bestOffer()
     {
         return $this->pendingOffers()->first();
+    }
+
+    public function getPhotoUrlAttribute(): ?string
+    {
+        return $this->photo_path
+            ? Storage::disk(config('filesystems.upload_disk'))->url($this->photo_path)
+            : null;
     }
 }

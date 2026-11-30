@@ -48,7 +48,7 @@ class MobileAuthController extends Controller
         }
 
         $token = $user->createToken(
-            'barbigha-mobile-app',
+            'bihar-local-live-mandi-mobile-app',
             ['delivery:track'],
             now()->addDays(30)
         )->plainTextToken;

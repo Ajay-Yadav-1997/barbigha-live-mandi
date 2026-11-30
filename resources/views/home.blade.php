@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Barbigha Live Mandi | डिजिटल मंडी • स्मार्ट बाज़ार • विकसित बरबीघा</title>
-  <meta name="description" content="बरबीघा का सबसे बड़ा डिजिटल कृषि एवं व्यापार मंच। किसान, व्यापारी और ग्राहक सभी के लिए एक ही प्लेटफॉर्म।" />
+  <title>Bihar Local Live Mandi | डिजिटल मंडी • स्मार्ट बाज़ार • समृद्ध बिहार</title>
+  <meta name="description" content="बिहार का स्थानीय डिजिटल कृषि एवं व्यापार मंच। किसान, व्यापारी और ग्राहक सभी के लिए एक ही प्लेटफॉर्म।" />
   <link rel="stylesheet" href="{{ asset('css/style.css') }}" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🌾</text></svg>" />
 </head>
@@ -12,7 +12,7 @@
 
   <!-- Top Banner -->
   <div class="top-banner">
-    🌾 मंडी भाव देखें, फसल की लिस्टिंग करें और खरीद-बिक्री के ऑफर संभालें • विकसित बरबीघा, समृद्ध बिहार
+    🌾 मंडी भाव देखें, फसल की लिस्टिंग करें और खरीद-बिक्री के ऑफर संभालें • स्थानीय मंडी, समृद्ध बिहार
   </div>
 
   <!-- Header -->
@@ -20,7 +20,7 @@
     <div class="header-inner">
       <a href="{{ route('home') }}" class="logo">
         <div class="logo-icon">🌾</div>
-        <div>Barbigha <span>Live Mandi</span></div>
+        <div>Bihar Local <span>Live Mandi</span></div>
       </a>
 
       <nav class="nav">
@@ -77,7 +77,7 @@
         <div class="hero-badges">
           <span class="badge">📡 Digital Mandi</span>
           <span class="badge">🏪 Smart Bazaar</span>
-          <span class="badge">🚀 Viksit Barbigha</span>
+          <span class="badge">🚀 Viksit Bihar</span>
         </div>
         <div class="hero-cta">
           <a href="#rates" class="btn btn-accent" style="padding:14px 28px;font-size:16px">आज की दरें देखें →</a>
@@ -339,7 +339,7 @@
     <!-- ===== APP PROMO ===== -->
     <div class="app-promo">
       <div>
-        <h2>हर डिवाइस पर Barbigha Live Mandi</h2>
+        <h2>हर डिवाइस पर Bihar Local Live Mandi</h2>
         <p>मोबाइल या कंप्यूटर से फसलें देखें, फोन नंबर से लॉगिन करें और किसानों व खरीदारों के बीच सीधे ऑफर भेजें।</p>
         <div class="app-features">
           <div class="app-feature"><span>✓</span> फोन नंबर से लॉगिन</div>
@@ -375,7 +375,7 @@
   <footer class="footer">
     <div class="footer-inner">
       <div class="footer-brand">
-        <h3>🌾 Barbigha Live Mandi</h3>
+        <h3>🌾 Bihar Local Live Mandi</h3>
         <p>बरबीघा और आसपास के किसानों तथा खरीदारों के लिए डिजिटल फसल बाज़ार।</p>
         <div style="display:flex;gap:12px;margin-top:16px">
           <span style="background:rgba(255,255,255,0.1);padding:8px 12px;border-radius:8px;font-size:13px">🍃 किसानों के लिए डिजिटल बाज़ार</span>
@@ -416,7 +416,7 @@
         <span>📍 बरबीघा, शेखपुरा, बिहार</span>
         <span>🤝 किसानों और खरीदारों के बीच सीधे ऑफर</span>
       </div>
-      © {{ now()->year }} Barbigha Live Mandi. विकसित बरबीघा, समृद्ध बिहार.
+      © {{ now()->year }} Bihar Local Live Mandi. स्थानीय मंडी, समृद्ध बिहार.
     </div>
   </footer>
 

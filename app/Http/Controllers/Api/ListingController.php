@@ -35,12 +35,12 @@ class ListingController extends Controller
             'expected_price'   => 'nullable|numeric|min:0',
             'quality_grade'    => 'nullable|in:A,B,C',
             'notes'            => 'nullable|string|max:500',
-            'photo'            => 'nullable|image|max:4096',
+            'photo'            => 'required|image|mimes:jpg,jpeg,png,webp|max:4096',
         ]);
 
         $photoPath = null;
         if ($request->hasFile('photo')) {
-            $photoPath = $request->file('photo')->store('crop-photos', 'public');
+            $photoPath = $request->file('photo')->store('crop-photos', config('filesystems.upload_disk'));
         }
 
         $district = $user->district ?? 'Sheikhpura';

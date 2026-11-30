@@ -115,14 +115,14 @@
     @if (auth()->id() === $transaction->buyer_id && in_array($transaction->delivery_status, ['not_requested', 'quoted'], true))
         <section class="card" style="margin-top:16px">
             <h2>{{ $transaction->delivery_status === 'quoted' ? 'Update delivery quote' : 'Arrange delivery' }}</h2>
-            <p class="small muted">Choose an approved driver and enter the agreed charges. The system calculates the total; the farmer reviews it before pickup.</p>
+            <p class="small muted">Choose one of your approved drivers and enter the agreed charges. The system calculates the total; the farmer reviews it before pickup.</p>
             @if ($deliveryPartners->isEmpty())
-                <p class="notice">No approved drivers are available yet. A driver must register and be approved by an administrator first.</p>
+                <p class="notice">Your roster has no approved drivers yet. <a class="price" href="{{ route('driver-roster.index') }}">Manage your drivers</a>. Drivers must register and be approved by an administrator first.</p>
             @endif
             <form method="post" action="{{ route('transactions.delivery.quote', $transaction) }}">
                 @csrf
                 <div class="field">
-                    <label for="delivery_partner_id">Approved driver</label>
+                    <label for="delivery_partner_id">Your approved driver</label>
                     <select id="delivery_partner_id" name="delivery_partner_id" required @disabled($deliveryPartners->isEmpty())>
                         <option value="">Select a verified driver</option>
                         @foreach ($deliveryPartners as $partner)
@@ -197,7 +197,7 @@
     @if ($transaction->delivery_proof_path)
         <section class="card" style="margin-top:16px">
             <h2>Delivery proof</h2>
-            <a class="price" href="{{ asset('storage/'.$transaction->delivery_proof_path) }}" target="_blank" rel="noopener">View uploaded delivery photo</a>
+            <a class="price" href="{{ \Illuminate\Support\Facades\Storage::disk(config('filesystems.upload_disk'))->url($transaction->delivery_proof_path) }}" target="_blank" rel="noopener">View uploaded delivery photo</a>
         </section>
     @endif
 

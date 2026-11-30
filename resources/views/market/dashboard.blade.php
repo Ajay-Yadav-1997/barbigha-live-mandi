@@ -10,6 +10,11 @@
         </div>
         @if (auth()->user()->role === 'farmer')
             <a class="button" href="{{ route('listings.create') }}">List a crop</a>
+        @elseif (auth()->user()->role === 'buyer')
+            <div class="actions">
+                <a class="button secondary" href="{{ route('driver-roster.index') }}">Manage my drivers</a>
+                <a class="button" href="{{ route('market') }}">Browse crops</a>
+            </div>
         @else
             <a class="button" href="{{ route('market') }}">Browse crops</a>
         @endif

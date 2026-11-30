@@ -116,7 +116,11 @@ class MarketplaceController extends Controller
             'expected_price' => ['nullable', 'numeric', 'min:0'],
             'quality_grade' => ['nullable', 'in:A,B,C'],
             'notes' => ['nullable', 'string', 'max:500'],
+            'photo' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:4096'],
         ]);
+
+        $photoPath = $data['photo']->store('crop-photos', config('filesystems.upload_disk'));
+        unset($data['photo']);
 
         $reference = $rates->getReferenceRate($data['crop_name'], $farmer->district);
 
@@ -124,6 +128,7 @@ class MarketplaceController extends Controller
             ...$data,
             'farmer_id' => $farmer->id,
             'district' => $farmer->district ?: 'Sheikhpura',
+            'photo_path' => $photoPath,
             'reference_price_per_quintal' => $reference['reference_price'],
             'floor_price_per_quintal' => $reference['floor_price'],
             'mandi_market' => $reference['mandi_market'],
@@ -301,12 +306,13 @@ class MarketplaceController extends Controller
         abort_unless($isFarmer || $isBuyer || $isAssignedDriver, 403);
 
         $transaction->load(['listing', 'farmer', 'buyer', 'deliveryPartner']);
-        $deliveryPartners = User::query()
-            ->where('role', 'delivery_partner')
-            ->where('is_verified', true)
-            ->where('is_active', true)
-            ->orderBy('name')
-            ->get();
+        $deliveryPartners = $user->role === 'buyer'
+            ? $user->managedDeliveryDrivers()
+                ->where('users.is_verified', true)
+                ->where('users.is_active', true)
+                ->orderBy('users.name')
+                ->get()
+            : collect();
 
         return view('market.delivery', compact('transaction', 'deliveryPartners'));
     }
@@ -334,10 +340,11 @@ class MarketplaceController extends Controller
                 'A delivery quote cannot be changed after the farmer accepts it.'
             );
 
-            $deliveryPartner = User::query()
+            $deliveryPartner = $buyer->managedDeliveryDrivers()
                 ->whereKey($data['delivery_partner_id'])
-                ->where('role', 'delivery_partner')
-                ->where('is_verified', true)
+                ->where('users.role', 'delivery_partner')
+                ->where('users.is_verified', true)
+                ->where('users.is_active', true)
                 ->firstOrFail();
             $handling = (float) ($data['delivery_handling_fee'] ?? 0);
             $tolls = (float) ($data['delivery_toll_fee'] ?? 0);
@@ -429,7 +436,7 @@ class MarketplaceController extends Controller
                 'The crop must be picked up before delivery can be confirmed.'
             );
 
-            $path = $data['delivery_proof']->store('delivery-proofs', 'public');
+            $path = $data['delivery_proof']->store('delivery-proofs', config('filesystems.upload_disk'));
             $lockedTransaction->update([
                 'delivery_proof_path' => $path,
                 'delivery_status' => 'delivered',

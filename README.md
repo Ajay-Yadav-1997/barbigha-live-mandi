@@ -7,7 +7,7 @@
 <a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
 </p>
 
-## Running Barbigha Mandi locally
+## Running Bihar Local Live Mandi locally
 
 Open PowerShell in the project directory and run:
 
@@ -24,8 +24,9 @@ Configure the database connection in `.env` before migrating. Open `http://127.0
 1. Create a farmer, buyer, or delivery driver account at `/register`.
 2. Sign in at `/login` using the registered phone number or email.
 3. Farmers can publish crops and manage incoming offers from `/dashboard`.
-4. Buyers can browse available crops at `/market`, send an offer on a listing, and follow its status from their dashboard.
-5. Farmers can accept or decline pending offers. Accepting an offer creates a transaction record.
+4. Farmers must upload a clear crop photo when publishing a listing. Buyers can see that photo on the marketplace and listing details before sending an offer.
+5. Buyers can browse available crops at `/market`, send an offer on a listing, and follow its status from their dashboard.
+6. Farmers can accept or decline pending offers. Accepting an offer creates a transaction record.
 
 ## Admin panel
 
@@ -35,7 +36,7 @@ Hidden listings are removed from web/API browsing and cannot receive or accept o
 
 ## Local delivery
 
-After an offer is accepted, the buyer selects an approved driver's quote using route distance, rate per kilometre, handling/loading, and tolls. The app totals the quote and asks the farmer to approve it before pickup. The buyer pays the full approved delivery fee directly to the driver; delivery is not split by default or deducted from the farmer's crop proceeds. The farmer records pickup, and the buyer uploads delivery proof before recording a cash or UPI payment. This is a manual payment record only; the app does not collect or transfer money.
+After an offer is accepted, the buyer selects a driver from their own roster at `/driver-roster`. A driver must register an account and be approved by an administrator before the buyer can add the driver's registered phone number. The buyer enters route distance, rate per kilometre, handling/loading, and tolls; the app totals the quote and asks the farmer to approve it before pickup. Assigned drivers can sign in and share live GPS for the delivery. The buyer pays the full approved delivery fee directly to the driver; delivery is not split by default or deducted from the farmer's crop proceeds. The farmer records pickup, and the buyer uploads delivery proof before recording a cash or UPI payment. This is a manual payment record only; the app does not collect or transfer money.
 
 ## Live delivery tracking
 
@@ -45,7 +46,7 @@ To test locally, create an active delivery assigned to an approved driver. Sign 
 
 ## Driver tracking API for a future mobile app
 
-Drivers register at `/register` with their vehicle details. A logged-in administrator must check the driver's identity and vehicle documents offline, then approve them at `/admin/delivery-partners`. Buyers can only select approved drivers, and the farmer must approve a delivery quote before tracking can start.
+Drivers register at `/register` with their vehicle details. A logged-in administrator must check the driver's identity and vehicle documents offline, then approve them at `/admin/delivery-partners`. A buyer can add an approved driver's registered phone number to `/driver-roster` and assign only drivers in that roster. The farmer must approve a delivery quote before tracking can start.
 
 Mobile API authentication:
 
@@ -64,6 +65,45 @@ Driver app endpoints:
 The farmer, buyer, and assigned driver can read the route history from `GET /api/deliveries/{transaction}/tracking`; other accounts are denied. Sharing is limited to an assigned, active delivery, requires driver consent to start, and stops when the buyer confirms delivery. Location history is scheduled for deletion after 30 days; configure Laravel's scheduler to run regularly (for local Windows development, run `php artisan schedule:work`).
 
 The browser tracking page sends GPS points to the same tracking API. A future native mobile app must request OS location permission, clearly explain sharing, and only send authenticated GPS updates while the driver has opted in for an active delivery. Neither the API nor the browser page guarantees tracking after a device loses network coverage or suspends the page. Use HTTPS in deployment and protect bearer tokens as credentials.
+
+## Deploying to Vercel
+
+This repository is configured to run Laravel in Vercel's container runtime using FrankenPHP. Import the GitHub repository into Vercel with the repository root as the project root. Vercel will build the root `Dockerfile` and deploy new commits automatically.
+
+Before deploying, prepare:
+
+- A managed MySQL database. Do not use the checked-in SQLite database for production; Vercel instances do not provide durable local storage.
+- An S3-compatible object storage bucket for crop photos and delivery proof uploads. The Laravel S3 adapter is included. Vercel's local container filesystem is not durable, so do not use the `public` filesystem disk for production uploads. Uploaded files are linked directly, so the bucket or its CDN must provide public object URLs.
+
+In the Vercel project's **Settings → Environment Variables**, set the following for Production (and Preview if needed):
+
+```text
+APP_KEY                 # Generate once with: php artisan key:generate --show
+APP_URL                 # Your deployed HTTPS URL
+DB_CONNECTION=mysql
+DB_HOST
+DB_PORT=3306
+DB_DATABASE
+DB_USERNAME
+DB_PASSWORD
+SESSION_DRIVER=database
+CACHE_STORE=database
+FILESYSTEM_UPLOAD_DISK=s3
+AWS_ACCESS_KEY_ID
+AWS_SECRET_ACCESS_KEY
+AWS_DEFAULT_REGION
+AWS_BUCKET
+```
+
+Set `APP_ENV=production` and `APP_DEBUG=false` as well. If your object-storage provider requires it, also set `AWS_ENDPOINT`, `AWS_URL`, and `AWS_USE_PATH_STYLE_ENDPOINT`. Add `DATA_GOV_IN_API_KEY` if you want the official mandi-rate integration. Keep all credentials in Vercel or an uncommitted local `.env`; never commit them to GitHub. `QUEUE_CONNECTION=sync` is configured because Vercel does not run a persistent Laravel queue worker.
+
+Before serving real traffic, run database migrations once against the managed production database from a trusted machine or release pipeline configured with the same production `DB_*` values:
+
+```powershell
+php artisan migrate --force
+```
+
+Do not run migrations at container startup. After adding environment variables, deploy or redeploy the project. Verify the home page and `/up`; test registration/login and photo uploads after confirming the database and S3-compatible bucket are reachable. Vercel deployments do not run persistent queue workers or Laravel's scheduler; configure separate managed workers/scheduled invocations if you enable background jobs or scheduled tasks.
 
 ## Mandi reference and minimum bid
 

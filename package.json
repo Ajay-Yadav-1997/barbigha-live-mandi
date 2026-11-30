@@ -1,5 +1,6 @@
 {
     "$schema": "https://www.schemastore.org/package.json",
+    "name": "bihar-local-live-mandi",
     "private": true,
     "type": "module",
     "scripts": {

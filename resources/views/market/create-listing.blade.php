@@ -6,7 +6,7 @@
     <section class="card form-card">
         <h1>List your crop</h1>
         <p>Share your harvest with buyers looking for local produce.</p>
-        <form method="post" action="{{ route('listings.store') }}">
+        <form method="post" action="{{ route('listings.store') }}" enctype="multipart/form-data">
             @csrf
             <div class="field">
                 <label for="crop_name">Crop name</label>
@@ -39,6 +39,11 @@
             <div class="field">
                 <label for="notes">Notes (optional)</label>
                 <textarea id="notes" name="notes" maxlength="500">{{ old('notes') }}</textarea>
+            </div>
+            <div class="field">
+                <label for="photo">Crop photo (required)</label>
+                <input id="photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp" required>
+                <span class="small muted">Upload a clear, recent photo of the crop being listed (maximum 4 MB).</span>
             </div>
             <button class="button" type="submit">Publish listing</button>
             <a class="button secondary" href="{{ route('dashboard') }}">Cancel</a>

@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 
@@ -49,6 +50,18 @@ class User extends Authenticatable
     public function deliveryTransactions()
     {
         return $this->hasMany(Transaction::class, 'delivery_partner_id');
+    }
+
+    public function managedDeliveryDrivers(): BelongsToMany
+    {
+        return $this->belongsToMany(self::class, 'dealer_delivery_drivers', 'dealer_id', 'driver_id')
+            ->withTimestamps();
+    }
+
+    public function driverDealers(): BelongsToMany
+    {
+        return $this->belongsToMany(self::class, 'dealer_delivery_drivers', 'driver_id', 'dealer_id')
+            ->withTimestamps();
     }
 
     public function adminActivityLogs()
