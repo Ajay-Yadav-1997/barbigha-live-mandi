@@ -5,6 +5,7 @@
 
 @section('content')
     <p class="page-description">A live snapshot of marketplace activity, accounts, delivery, and recorded payments.</p>
+    <p class="page-description"><a class="panel-link" href="{{ route('admin.reports.revenue') }}">Open date-filtered revenue reports →</a></p>
 
     <section class="stat-grid" aria-label="Marketplace statistics">
         <a class="stat-card" href="{{ route('admin.users.index') }}">
@@ -26,6 +27,31 @@
             <div class="stat-top"><span>Crop transactions</span><span class="stat-icon">▣</span></div>
             <strong class="stat-value">{{ number_format($stats['transactions']) }}</strong>
             <div class="stat-foot">Accepted deals and transaction history</div>
+        </a>
+        <a class="stat-card" href="{{ route('admin.commissions.index') }}">
+            <div class="stat-top"><span>Commission generated</span><span class="stat-icon">₹</span></div>
+            <strong class="stat-value">₹{{ number_format((float) $stats['commission_generated'], 2) }}</strong>
+            <div class="stat-foot">₹{{ number_format((float) $stats['commission_collected'], 2) }} net collected after refunds · ₹{{ number_format((float) $stats['commission_pending'], 2) }} pending</div>
+        </a>
+        <a class="stat-card" href="{{ route('admin.payments.index', ['status' => 'pending_verification']) }}">
+            <div class="stat-top"><span>Payments awaiting verification</span><span class="stat-icon">◷</span></div>
+            <strong class="stat-value">{{ number_format($stats['pending_payment_verifications']) }}</strong>
+            <div class="stat-foot">₹{{ number_format((float) $stats['pending_payment_amount'], 2) }} not yet counted as collected</div>
+        </a>
+        <a class="stat-card" href="{{ route('admin.refunds.index') }}">
+            <div class="stat-top"><span>Verified commission refunds</span><span class="stat-icon">↩</span></div>
+            <strong class="stat-value">₹{{ number_format((float) $stats['verified_refunds'], 2) }}</strong>
+            <div class="stat-foot">{{ number_format($stats['pending_refund_cases']) }} cases awaiting review</div>
+        </a>
+        <a class="stat-card" href="{{ route('admin.subscriptions.index') }}">
+            <div class="stat-top"><span>Subscription revenue collected</span><span class="stat-icon">₹</span></div>
+            <strong class="stat-value">₹{{ number_format((float) $stats['subscription_revenue'], 2) }}</strong>
+            <div class="stat-foot">Only admin-verified subscription payments</div>
+        </a>
+        <a class="stat-card" href="{{ route('admin.subscriptions.index') }}">
+            <div class="stat-top"><span>Active subscriptions</span><span class="stat-icon">★</span></div>
+            <strong class="stat-value">{{ number_format($stats['active_subscriptions']) }}</strong>
+            <div class="stat-foot">{{ number_format($stats['pending_subscriptions']) }} pending payment · {{ number_format($stats['expired_subscriptions']) }} expired</div>
         </a>
         <a class="stat-card" href="{{ route('admin.delivery-partners.index') }}">
             <div class="stat-top"><span>Drivers needing approval</span><span class="stat-icon">↗</span></div>
@@ -61,7 +87,7 @@
                     <tbody>
                     @forelse ($recentTransactions as $transaction)
                         <tr>
-                            <td><span class="primary-cell">{{ $transaction->listing->crop_name }}</span><span class="secondary-cell">#{{ $transaction->id }} · {{ $transaction->created_at->format('d M Y') }}</span></td>
+                            <td><span class="primary-cell">{{ $transaction->listing->crop_name }}</span><span class="secondary-cell">{{ $transaction->deal_code }} · {{ $transaction->created_at->format('d M Y') }}</span></td>
                             <td><span class="primary-cell">{{ $transaction->farmer->name }}</span><span class="secondary-cell">Buyer: {{ $transaction->buyer->name }}</span></td>
                             <td class="money">₹{{ number_format((float) $transaction->final_amount, 2) }}</td>
                             <td><span class="pill {{ $transaction->delivery_status === 'paid' ? '' : 'neutral' }}">{{ str_replace('_', ' ', $transaction->delivery_status) }}</span></td>

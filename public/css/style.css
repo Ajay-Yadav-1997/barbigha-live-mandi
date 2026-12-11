@@ -1,20 +1,20 @@
 /* ===== Bihar Local Live Mandi - Premium Agricultural Marketplace ===== */
 :root {
-  --primary: #1a7a3a;
-  --primary-dark: #0f5c28;
-  --primary-light: #2d9e52;
-  --accent: #f4c430;
-  --accent-dark: #d4a017;
-  --bg: #f5f9f6;
+  --primary: #246447;
+  --primary-dark: #153b2d;
+  --primary-light: #3b805a;
+  --accent: #e7bd63;
+  --accent-dark: #a8731f;
+  --bg: #f5f6ef;
   --card: #ffffff;
-  --text: #1a2e1f;
-  --text-muted: #5a6b5e;
-  --border: #e0ebe3;
+  --text: #17392f;
+  --text-muted: #6b7b72;
+  --border: #e1e8df;
   --success: #16a34a;
   --danger: #dc2626;
   --warning: #ea580c;
-  --shadow: 0 4px 20px rgba(26, 122, 58, 0.08);
-  --radius: 16px;
+  --shadow: 0 12px 32px rgba(24, 56, 42, 0.075);
+  --radius: 20px;
   --font: 'Segoe UI', system-ui, -apple-system, sans-serif;
 }
 
@@ -1170,4 +1170,105 @@ tr:hover td { background: #f8fdf9; }
   .footer { padding: 36px 16px 18px; }
   .footer-bottom { font-size: 12px; }
   .toast { right: 12px; bottom: 12px; left: 12px; text-align: center; }
+}
+
+/* Shared visual polish */
+body {
+  background:
+    radial-gradient(ellipse at 12% 0%, rgba(226, 237, 204, 0.42), transparent 34%),
+    var(--bg);
+  -webkit-font-smoothing: antialiased;
+}
+.top-banner {
+  background: linear-gradient(90deg, #153b2d, #246447);
+  letter-spacing: .01em;
+}
+.header {
+  background: rgba(255, 255, 255, .94);
+  border-bottom: 1px solid rgba(225, 232, 223, .85);
+  box-shadow: 0 8px 26px rgba(24, 56, 42, .07);
+  backdrop-filter: blur(16px);
+}
+.header-inner { max-width: 1280px; padding-top: 14px; padding-bottom: 14px; }
+.logo-icon {
+  border: 1px solid #d5e4bd;
+  border-radius: 14px;
+  background: linear-gradient(145deg, #3b805a, #153b2d);
+  box-shadow: 0 6px 15px rgba(21, 59, 45, .16);
+}
+.hero {
+  background:
+    radial-gradient(circle at 84% 18%, rgba(231, 189, 99, .22), transparent 25%),
+    linear-gradient(125deg, #153b2d 0%, #246447 65%, #32764f 100%);
+}
+.hero-inner { max-width: 1280px; }
+.hero-content h1 { letter-spacing: -.045em; }
+.hero-image {
+  border-radius: 28px;
+  box-shadow: 0 22px 50px rgba(8, 34, 24, .2);
+}
+.hero-image-placeholder {
+  min-height: 290px;
+  border: 1px solid rgba(255,255,255,.16);
+  background:
+    radial-gradient(ellipse at 50% 108%, rgba(231,189,99,.42), transparent 48%),
+    linear-gradient(145deg, #3b805a, #1a523b);
+}
+.stats-grid {
+  border: 1px solid var(--border);
+  box-shadow: 0 16px 38px rgba(24,56,42,.12);
+}
+.stat-value { color: var(--primary); }
+.container { max-width: 1280px; }
+section[id],div[id] { scroll-margin-top: 90px; }
+.section-title h2 { color: var(--primary-dark); letter-spacing: -.035em; }
+.section-title h2 .icon,.product-icon,.dir-icon {
+  color: var(--primary);
+  background: #edf3e6;
+}
+.rates-card,.card,.map-section {
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  box-shadow: var(--shadow);
+}
+.rates-header { background: linear-gradient(100deg, #edf3e6, #f8f8f1); }
+.live-badge { background: #a94c37; }
+.cat-tab { transition: transform .18s, background .18s, color .18s; }
+.cat-tab:hover { transform: translateY(-1px); }
+.rate-search,.form-group input,.form-group select {
+  border-color: #d6dfd3;
+  border-radius: 12px;
+  background: #fff;
+}
+.listing-card,.dir-card {
+  border-color: var(--border);
+  border-radius: 18px;
+  background: linear-gradient(180deg, #fff, #fcfdf9);
+  box-shadow: 0 7px 22px rgba(24,56,42,.045);
+}
+.listing-card:hover,.dir-card:hover {
+  border-color: #aac49a;
+  box-shadow: 0 15px 30px rgba(24,56,42,.11);
+  transform: translateY(-4px);
+}
+.listing-type { letter-spacing: .03em; }
+.auction-card,.app-promo {
+  background:
+    radial-gradient(circle at 92% 8%, rgba(231,189,99,.2), transparent 24%),
+    linear-gradient(135deg, #153b2d, #246447);
+  box-shadow: 0 16px 32px rgba(21,59,45,.15);
+}
+.map-placeholder {
+  background:
+    radial-gradient(ellipse at 20% 20%, rgba(255,255,255,.55), transparent 25%),
+    linear-gradient(145deg, #dce9cf, #c3d9b8);
+}
+.footer {
+  background: linear-gradient(180deg, #153b2d, #102d24);
+}
+.btn,.store-btn { transition: transform .18s, box-shadow .18s, background .18s; }
+.btn:hover,.store-btn:hover { transform: translateY(-2px); }
+:focus-visible { outline: 3px solid rgba(216,170,77,.7); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  *,*::before,*::after { scroll-behavior: auto !important; transition-duration: .01ms !important; animation-duration: .01ms !important; }
 }

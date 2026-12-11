@@ -6,6 +6,7 @@ use App\Models\CropListing;
 use App\Models\Offer;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\InvoiceService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -98,6 +99,13 @@ class MarketplaceTest extends TestCase
         $offer = Offer::query()->firstOrFail();
         $this->assertSame('offers_received', $listing->fresh()->status);
         $this->assertEquals(21850, (float) $offer->net_amount);
+        $this->assertDatabaseHas('offer_revisions', [
+            'offer_id' => $offer->id,
+            'revision_number' => 1,
+            'proposer_id' => $buyer->id,
+            'recipient_id' => $farmer->id,
+            'status' => 'pending',
+        ]);
 
         $this->actingAs($farmer)
             ->post(route('offers.accept', $offer))
@@ -112,18 +120,53 @@ class MarketplaceTest extends TestCase
         ]);
         $this->assertSame(1, Transaction::query()->count());
         $transaction = Transaction::query()->firstOrFail();
+        $this->assertMatchesRegularExpression('/^BLM-[0-9A-HJKMNP-TV-Z]{26}$/', $transaction->deal_code);
+        $dealSummary = $transaction->invoices()->where('document_type', 'deal_summary')->firstOrFail();
+        $this->assertStringStartsWith('BLM-DS-', $dealSummary->document_number);
+        $this->assertEquals(21850, (float) $dealSummary->snapshot['final_amount']);
+        $this->assertSame($dealSummary->id, app(InvoiceService::class)->issueDealSummary($transaction)->id);
+        $this->assertDatabaseCount('invoices', 1);
+        $pdfPreview = $this->actingAs($farmer)->get(route('documents.show', $dealSummary));
+        $pdfPreview
+            ->assertOk()
+            ->assertHeader('content-type', 'application/pdf');
+        $pdfPreview->assertHeader('content-disposition', 'inline; filename='.$dealSummary->document_number.'.pdf');
+        $this->assertStringStartsWith('%PDF-', $pdfPreview->getContent());
+        $this->actingAs($farmer)->get(route('documents.download', $dealSummary))
+            ->assertOk()
+            ->assertHeader('content-disposition', 'attachment; filename='.$dealSummary->document_number.'.pdf');
+        $this->actingAs(User::factory()->create(['role' => 'buyer']))
+            ->get(route('documents.download', $dealSummary))
+            ->assertForbidden();
+        $this->assertDatabaseHas('deal_events', [
+            'transaction_id' => $transaction->id,
+            'event_type' => 'deal_created',
+            'status_type' => 'deal',
+            'to_status' => 'accepted',
+            'actor_user_id' => $farmer->id,
+        ]);
+        $this->assertDatabaseHas('deal_events', [
+            'transaction_id' => $transaction->id,
+            'event_type' => 'deal_confirmed',
+            'status_type' => 'deal',
+            'from_status' => 'created',
+            'to_status' => 'confirmed',
+            'actor_user_id' => $farmer->id,
+        ]);
 
         $this->actingAs($farmer)
             ->get('/dashboard')
             ->assertOk()
             ->assertSee('Accepted deals')
+            ->assertSee($transaction->deal_code)
             ->assertSee(route('transactions.delivery', $transaction));
 
         $this->actingAs($buyer)
             ->get(route('transactions.delivery', $transaction))
             ->assertOk()
             ->assertSee('Arrange delivery')
-            ->assertSee('The buyer pays the full approved delivery fee');
+            ->assertSee('The buyer pays the full approved delivery fee')
+            ->assertSee(route('documents.download', $dealSummary));
     }
 
     public function test_crop_photo_is_required_for_web_listing(): void
@@ -192,6 +235,57 @@ class MarketplaceTest extends TestCase
     {
         $this->postJson('/api/listings', [])->assertUnauthorized();
         $this->postJson('/api/offers', [])->assertUnauthorized();
+        $this->postJson('/api/transactions/1/cancel', [])->assertUnauthorized();
+    }
+
+    public function test_api_offer_acceptance_creates_one_confirmed_deal_with_public_id(): void
+    {
+        $farmer = User::factory()->create(['role' => 'farmer']);
+        $buyer = User::factory()->create(['role' => 'buyer']);
+        $listing = CropListing::create([
+            'farmer_id' => $farmer->id,
+            'crop_name' => 'Wheat',
+            'quantity_quintal' => 10,
+            'village' => 'Barbigha',
+            'district' => 'Sheikhpura',
+            'quality_grade' => 'A',
+            'status' => 'offers_received',
+        ]);
+        $offer = Offer::create([
+            'crop_listing_id' => $listing->id,
+            'buyer_id' => $buyer->id,
+            'price_per_quintal' => 2200,
+            'net_amount' => 22000,
+            'status' => 'pending',
+            'pending_recipient_id' => $farmer->id,
+        ]);
+        $offer->revisions()->create([
+            'revision_number' => 1,
+            'proposer_id' => $buyer->id,
+            'recipient_id' => $farmer->id,
+            'price_per_quintal' => 2200,
+            'net_amount' => 22000,
+            'status' => 'pending',
+        ]);
+        $token = $farmer->createToken('farmer-test')->plainTextToken;
+
+        $response = $this->withToken($token)
+            ->postJson("/api/offers/{$offer->id}/accept")
+            ->assertOk()
+            ->assertJsonPath('transaction.status', 'accepted');
+        $dealCode = $response->json('transaction.deal_code');
+        $this->assertMatchesRegularExpression('/^BLM-[0-9A-HJKMNP-TV-Z]{26}$/', $dealCode);
+
+        $this->withToken($token)
+            ->postJson("/api/offers/{$offer->id}/accept")
+            ->assertStatus(409);
+
+        $this->assertDatabaseCount('transactions', 1);
+        $this->assertDatabaseHas('deal_events', [
+            'transaction_id' => Transaction::query()->value('id'),
+            'event_type' => 'deal_confirmed',
+            'actor_user_id' => $farmer->id,
+        ]);
     }
 
     public function test_buyer_cannot_bid_below_the_listing_mandi_floor(): void
@@ -220,6 +314,191 @@ class MarketplaceTest extends TestCase
             'crop_listing_id' => $listing->id,
             'buyer_id' => $buyer->id,
         ]);
+    }
+
+    public function test_buyer_edits_create_offer_revisions_instead_of_overwriting_history(): void
+    {
+        $farmer = User::factory()->create(['role' => 'farmer']);
+        $buyer = User::factory()->create(['role' => 'buyer']);
+        $listing = CropListing::create([
+            'farmer_id' => $farmer->id,
+            'crop_name' => 'Wheat',
+            'quantity_quintal' => 10,
+            'village' => 'Barbigha',
+            'district' => 'Sheikhpura',
+            'status' => 'listed',
+        ]);
+
+        $this->actingAs($buyer)->post(route('offers.store', $listing), [
+            'price_per_quintal' => 2100,
+            'message' => 'First price.',
+        ])->assertRedirect(route('listings.show', $listing));
+        $offer = Offer::query()->firstOrFail();
+
+        $this->actingAs($buyer)->post(route('offers.store', $listing), [
+            'price_per_quintal' => 2200,
+            'message' => 'Updated price.',
+        ])->assertRedirect(route('listings.show', $listing));
+
+        $this->assertDatabaseCount('offers', 1);
+        $this->assertDatabaseCount('offer_revisions', 2);
+        $this->assertDatabaseHas('offer_revisions', [
+            'offer_id' => $offer->id,
+            'revision_number' => 1,
+            'price_per_quintal' => '2100.00',
+            'status' => 'superseded',
+        ]);
+        $this->assertDatabaseHas('offer_revisions', [
+            'offer_id' => $offer->id,
+            'revision_number' => 2,
+            'price_per_quintal' => '2200.00',
+            'status' => 'pending',
+        ]);
+    }
+
+    public function test_recipient_can_reject_the_pending_revision_and_listing_reopens(): void
+    {
+        $farmer = User::factory()->create(['role' => 'farmer']);
+        $buyer = User::factory()->create(['role' => 'buyer']);
+        $listing = CropListing::create([
+            'farmer_id' => $farmer->id,
+            'crop_name' => 'Wheat',
+            'quantity_quintal' => 10,
+            'village' => 'Barbigha',
+            'district' => 'Sheikhpura',
+            'status' => 'listed',
+        ]);
+
+        $this->actingAs($buyer)->post(route('offers.store', $listing), [
+            'price_per_quintal' => 2200,
+        ])->assertRedirect(route('listings.show', $listing));
+        $offer = Offer::query()->firstOrFail();
+
+        $this->actingAs($farmer)
+            ->post(route('offers.reject', $offer))
+            ->assertRedirect(route('dashboard'));
+
+        $this->assertSame('listed', $listing->fresh()->status);
+        $this->assertDatabaseHas('offers', [
+            'id' => $offer->id,
+            'status' => 'rejected',
+            'pending_recipient_id' => null,
+        ]);
+        $this->assertDatabaseHas('offer_revisions', [
+            'offer_id' => $offer->id,
+            'revision_number' => 1,
+            'status' => 'rejected',
+        ]);
+    }
+
+    public function test_farmer_can_counter_and_buyer_can_accept_the_exact_revision(): void
+    {
+        $farmer = User::factory()->create(['role' => 'farmer']);
+        $buyer = User::factory()->create(['role' => 'buyer']);
+        $listing = CropListing::create([
+            'farmer_id' => $farmer->id,
+            'crop_name' => 'Wheat',
+            'quantity_quintal' => 10,
+            'village' => 'Barbigha',
+            'district' => 'Sheikhpura',
+            'status' => 'listed',
+        ]);
+
+        $this->actingAs($buyer)->post(route('offers.store', $listing), [
+            'price_per_quintal' => 2200,
+            'message' => 'Initial offer.',
+        ])->assertRedirect(route('listings.show', $listing));
+        $offer = Offer::query()->firstOrFail();
+
+        $this->actingAs($farmer)->post(route('offers.counter', $offer), [
+            'price_per_quintal' => 2300,
+            'transport_cost' => 100,
+            'message' => 'My counter offer.',
+        ])->assertRedirect(route('listings.show', $listing));
+
+        $this->assertSame($buyer->id, $offer->fresh()->pending_recipient_id);
+        $this->assertDatabaseHas('offer_revisions', [
+            'offer_id' => $offer->id,
+            'revision_number' => 1,
+            'status' => 'countered',
+        ]);
+        $this->assertDatabaseHas('offer_revisions', [
+            'offer_id' => $offer->id,
+            'revision_number' => 2,
+            'proposer_id' => $farmer->id,
+            'recipient_id' => $buyer->id,
+            'price_per_quintal' => '2300.00',
+            'status' => 'pending',
+        ]);
+
+        $this->actingAs($buyer)->post(route('offers.store', $listing), [
+            'price_per_quintal' => 2400,
+        ])->assertStatus(409);
+        $this->assertDatabaseCount('offer_revisions', 2);
+
+        $this->actingAs($farmer)
+            ->post(route('offers.accept', $offer))
+            ->assertStatus(409);
+
+        $this->actingAs($buyer)
+            ->get(route('listings.show', $listing))
+            ->assertOk()
+            ->assertSee('Respond to farmer counter-offer')
+            ->assertSee('My counter offer.');
+
+        $this->actingAs($buyer)
+            ->post(route('offers.accept', $offer))
+            ->assertRedirect(route('dashboard'));
+
+        $transaction = Transaction::query()->firstOrFail();
+        $this->assertSame($buyer->id, $transaction->accepted_by_user_id);
+        $this->assertSame(2, $transaction->offer_revision_id);
+        $this->assertSame('2300.00', $transaction->agreed_price_per_quintal);
+        $this->assertDatabaseHas('offer_revisions', [
+            'id' => $transaction->offer_revision_id,
+            'status' => 'accepted',
+        ]);
+        $this->actingAs($buyer)
+            ->get(route('listings.show', $listing))
+            ->assertOk()
+            ->assertSee('Revision 2')
+            ->assertSee('accepted');
+    }
+
+    public function test_api_supports_countering_and_accepting_an_offer_revision(): void
+    {
+        $farmer = User::factory()->create(['role' => 'farmer']);
+        $buyer = User::factory()->create(['role' => 'buyer']);
+        $listing = CropListing::create([
+            'farmer_id' => $farmer->id,
+            'crop_name' => 'Wheat',
+            'quantity_quintal' => 10,
+            'village' => 'Barbigha',
+            'district' => 'Sheikhpura',
+            'status' => 'listed',
+        ]);
+
+        $offerResponse = $this->actingAs($buyer, 'sanctum')
+            ->postJson('/api/offers', [
+                'crop_listing_id' => $listing->id,
+                'price_per_quintal' => 2200,
+            ])
+            ->assertCreated();
+        $offerId = $offerResponse->json('offer.id');
+
+        $this->actingAs($farmer, 'sanctum')
+            ->postJson("/api/offers/{$offerId}/counter", [
+                'price_per_quintal' => 2300,
+                'message' => 'Counter through API.',
+            ])
+            ->assertCreated()
+            ->assertJsonPath('offer.pending_recipient_id', $buyer->id);
+
+        $this->actingAs($buyer, 'sanctum')
+            ->postJson("/api/offers/{$offerId}/accept")
+            ->assertOk()
+            ->assertJsonPath('transaction.offer_revision_id', 2)
+            ->assertJsonPath('transaction.accepted_by_user_id', $buyer->id);
     }
 
     public function test_delivery_quote_is_itemized_and_farmer_must_approve_it(): void
@@ -287,6 +566,14 @@ class MarketplaceTest extends TestCase
             ->assertRedirect(route('transactions.delivery', $transaction));
 
         $this->assertSame('picked_up', $transaction->fresh()->delivery_status);
+        $this->assertDatabaseHas('deal_events', [
+            'transaction_id' => $transaction->id,
+            'event_type' => 'crop_picked_up',
+            'status_type' => 'delivery',
+            'from_status' => 'agreed',
+            'to_status' => 'picked_up',
+            'actor_user_id' => $farmer->id,
+        ]);
     }
 
     public function test_delivery_driver_registration_stays_pending_until_admin_approval(): void
@@ -352,6 +639,7 @@ class MarketplaceTest extends TestCase
             '/admin/listings',
             '/admin/offers',
             '/admin/transactions',
+            '/admin/commissions',
             '/admin/activity',
         ] as $path) {
             $this->actingAs($admin)->get($path)->assertOk();
@@ -482,7 +770,8 @@ class MarketplaceTest extends TestCase
         $this->withToken($token)
             ->getJson('/api/deliveries/assigned')
             ->assertOk()
-            ->assertJsonPath('deliveries.0.id', $transaction->id);
+            ->assertJsonPath('deliveries.0.id', $transaction->id)
+            ->assertJsonPath('deliveries.0.deal_code', $transaction->deal_code);
 
         $this->withToken($token)
             ->postJson("/api/deliveries/{$transaction->id}/tracking/start", [
@@ -641,6 +930,7 @@ class MarketplaceTest extends TestCase
         $buyer = User::factory()->create(['role' => 'buyer']);
         $transaction = $this->createAcceptedTransaction($farmer, $buyer);
         $transaction->update([
+            'status' => 'pickup_scheduled',
             'delivery_status' => 'picked_up',
             'delivery_fee' => 500,
             'delivery_partner_name' => 'Local Driver',
@@ -659,7 +949,25 @@ class MarketplaceTest extends TestCase
             ->assertRedirect(route('transactions.delivery', $transaction));
 
         $this->assertSame('delivered', $transaction->fresh()->delivery_status);
+        $this->assertSame('completed', $transaction->fresh()->status);
+        $this->assertSame('completed', $transaction->listing->fresh()->status);
         Storage::disk('public')->assertExists($transaction->fresh()->delivery_proof_path);
+        $this->assertDatabaseHas('deal_events', [
+            'transaction_id' => $transaction->id,
+            'event_type' => 'delivery_completed',
+            'status_type' => 'delivery',
+            'from_status' => 'picked_up',
+            'to_status' => 'delivered',
+            'actor_user_id' => $buyer->id,
+        ]);
+        $this->assertDatabaseHas('deal_events', [
+            'transaction_id' => $transaction->id,
+            'event_type' => 'deal_completed',
+            'status_type' => 'deal',
+            'from_status' => 'pickup_scheduled',
+            'to_status' => 'completed',
+            'actor_user_id' => $buyer->id,
+        ]);
 
         $this->actingAs($buyer)
             ->post(route('transactions.delivery.payment', $transaction), [
@@ -673,6 +981,130 @@ class MarketplaceTest extends TestCase
             'delivery_status' => 'paid',
             'delivery_payment_method' => 'upi',
             'delivery_payment_reference' => 'UPI-TEST-123',
+        ]);
+        $this->assertDatabaseHas('deal_events', [
+            'transaction_id' => $transaction->id,
+            'event_type' => 'driver_payment_recorded',
+            'status_type' => 'delivery',
+            'from_status' => 'delivered',
+            'to_status' => 'paid',
+            'actor_user_id' => $buyer->id,
+        ]);
+
+        $this->actingAs($buyer)
+            ->get(route('transactions.delivery', $transaction))
+            ->assertOk()
+            ->assertSee('Payment recorded by the buyer; not verified by the platform.');
+
+        $admin = User::factory()->create(['role' => 'admin']);
+        $this->actingAs($admin)
+            ->post(route('admin.transactions.cancel', $transaction), [
+                'cancellation_reason' => 'Attempt after delivery',
+            ])
+            ->assertStatus(409);
+    }
+
+    public function test_buyer_can_cancel_deal_before_delivery_quote_approval(): void
+    {
+        $farmer = User::factory()->create(['role' => 'farmer']);
+        $buyer = User::factory()->create(['role' => 'buyer']);
+        $outsider = User::factory()->create(['role' => 'buyer']);
+        $transaction = $this->createAcceptedTransaction($farmer, $buyer);
+
+        $this->actingAs($buyer)
+            ->get(route('transactions.delivery', $transaction))
+            ->assertOk()
+            ->assertSee($transaction->deal_code)
+            ->assertSee('Cancel deal');
+
+        $this->actingAs($outsider)
+            ->post(route('transactions.cancel', $transaction), [
+                'cancellation_reason' => 'Unauthorized cancellation.',
+            ])
+            ->assertForbidden();
+
+        $this->actingAs($buyer)
+            ->post(route('transactions.cancel', $transaction), [
+                'cancellation_reason' => 'Unable to arrange storage.',
+            ])
+            ->assertRedirect(route('transactions.delivery', $transaction));
+
+        $this->assertDatabaseHas('transactions', [
+            'id' => $transaction->id,
+            'status' => 'cancelled',
+            'delivery_status' => 'cancelled',
+            'cancellation_reason' => 'Unable to arrange storage.',
+            'cancelled_by_user_id' => $buyer->id,
+        ]);
+        $this->assertSame('cancelled', $transaction->listing->fresh()->status);
+        $this->assertDatabaseHas('deal_events', [
+            'transaction_id' => $transaction->id,
+            'event_type' => 'deal_cancelled',
+            'from_status' => 'accepted',
+            'to_status' => 'cancelled',
+            'actor_user_id' => $buyer->id,
+        ]);
+    }
+
+    public function test_buyer_can_cancel_deal_from_the_mobile_api(): void
+    {
+        $farmer = User::factory()->create(['role' => 'farmer']);
+        $buyer = User::factory()->create(['role' => 'buyer']);
+        $transaction = $this->createAcceptedTransaction($farmer, $buyer);
+        $token = $buyer->createToken('buyer-test')->plainTextToken;
+
+        $this->withToken($token)
+            ->postJson("/api/transactions/{$transaction->id}/cancel", [
+                'cancellation_reason' => 'Unable to arrange transport.',
+            ])
+            ->assertOk()
+            ->assertJsonPath('deal_code', $transaction->deal_code)
+            ->assertJsonPath('status', 'cancelled');
+
+        $this->assertSame('cancelled', $transaction->fresh()->status);
+    }
+
+    public function test_only_admin_can_cancel_after_delivery_quote_is_approved(): void
+    {
+        $farmer = User::factory()->create(['role' => 'farmer']);
+        $buyer = User::factory()->create(['role' => 'buyer']);
+        $admin = User::factory()->create(['role' => 'admin']);
+        $transaction = $this->createAcceptedTransaction($farmer, $buyer);
+        $transaction->update([
+            'status' => 'pickup_scheduled',
+            'delivery_status' => 'agreed',
+        ]);
+
+        $this->actingAs($farmer)
+            ->post(route('transactions.cancel', $transaction), [
+                'cancellation_reason' => 'Changed my mind.',
+            ])
+            ->assertStatus(409);
+        $this->assertSame('pickup_scheduled', $transaction->fresh()->status);
+
+        $this->actingAs($admin)
+            ->get(route('admin.transactions.index'))
+            ->assertOk()
+            ->assertSee($transaction->deal_code)
+            ->assertSee('Cancel deal');
+
+        $this->actingAs($admin)
+            ->post(route('admin.transactions.cancel', $transaction), [
+                'cancellation_reason' => 'Verified parties cannot proceed.',
+            ])
+            ->assertRedirect(route('admin.transactions.index'));
+
+        $this->assertDatabaseHas('transactions', [
+            'id' => $transaction->id,
+            'status' => 'cancelled',
+            'delivery_status' => 'cancelled',
+            'cancelled_by_user_id' => $admin->id,
+        ]);
+        $this->assertDatabaseHas('admin_activity_logs', [
+            'actor_id' => $admin->id,
+            'action' => 'deal.cancelled',
+            'subject_type' => 'Transaction',
+            'subject_id' => $transaction->id,
         ]);
     }
 

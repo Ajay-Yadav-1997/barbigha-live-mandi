@@ -5,11 +5,13 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Support\Str;
 
 class Transaction extends Model
 {
     protected $fillable = [
-        'crop_listing_id', 'offer_id', 'farmer_id', 'buyer_id',
+        'crop_listing_id', 'offer_id', 'offer_revision_id', 'accepted_by_user_id', 'farmer_id', 'buyer_id',
         'agreed_price_per_quintal', 'agreed_quantity', 'actual_quantity',
         'transport_cost', 'loading_cost', 'other_deductions', 'final_amount',
         'status', 'weight_receipt_path', 'quality_notes', 'pickup_at', 'payment_at',
@@ -21,9 +23,35 @@ class Transaction extends Model
         'delivery_picked_up_at', 'delivery_delivered_at', 'delivery_paid_at',
         'delivery_partner_id', 'delivery_tracking_consent_at',
         'delivery_tracking_started_at', 'delivery_tracking_stopped_at',
+        'cancellation_reason', 'cancelled_by_user_id', 'cancelled_at',
     ];
 
+    protected static function booted(): void
+    {
+        static::creating(function (Transaction $transaction): void {
+            $transaction->deal_code ??= 'BLM-'.Str::upper((string) Str::ulid());
+        });
+
+        static::created(function (Transaction $transaction): void {
+            $transaction->events()->create([
+                'actor_user_id' => $transaction->accepted_by_user_id ?? $transaction->farmer_id,
+                'event_type' => 'deal_created',
+                'status_type' => 'deal',
+                'to_status' => $transaction->status,
+            ]);
+            $transaction->events()->create([
+                'actor_user_id' => $transaction->accepted_by_user_id ?? $transaction->farmer_id,
+                'event_type' => 'deal_confirmed',
+                'status_type' => 'deal',
+                'from_status' => 'created',
+                'to_status' => 'confirmed',
+            ]);
+        });
+    }
+
     protected $casts = [
+        'offer_revision_id' => 'integer',
+        'accepted_by_user_id' => 'integer',
         'agreed_price_per_quintal' => 'decimal:2',
         'agreed_quantity'          => 'decimal:2',
         'actual_quantity'          => 'decimal:2',
@@ -45,6 +73,7 @@ class Transaction extends Model
         'delivery_tracking_consent_at' => 'datetime',
         'delivery_tracking_started_at' => 'datetime',
         'delivery_tracking_stopped_at' => 'datetime',
+        'cancelled_at' => 'datetime',
     ];
 
     public function listing(): BelongsTo
@@ -55,6 +84,21 @@ class Transaction extends Model
     public function offer(): BelongsTo
     {
         return $this->belongsTo(Offer::class);
+    }
+
+    public function offerRevision(): BelongsTo
+    {
+        return $this->belongsTo(OfferRevision::class);
+    }
+
+    public function commission(): HasOne
+    {
+        return $this->hasOne(Commission::class);
+    }
+
+    public function invoices(): HasMany
+    {
+        return $this->hasMany(Invoice::class);
     }
 
     public function farmer(): BelongsTo
@@ -75,5 +119,10 @@ class Transaction extends Model
     public function deliveryLocations(): HasMany
     {
         return $this->hasMany(DeliveryLocation::class)->orderBy('recorded_at');
+    }
+
+    public function events(): HasMany
+    {
+        return $this->hasMany(DealEvent::class)->orderBy('created_at')->orderBy('id');
     }
 }

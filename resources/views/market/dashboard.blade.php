@@ -9,16 +9,48 @@
             <p class="muted">Your {{ auth()->user()->role }} dashboard</p>
         </div>
         @if (auth()->user()->role === 'farmer')
-            <a class="button" href="{{ route('listings.create') }}">List a crop</a>
+            <div class="actions">
+                <a class="button secondary" href="{{ route('subscriptions.index') }}">Manage plan</a>
+                <a class="button" href="{{ route('listings.create') }}">List a crop</a>
+            </div>
         @elseif (auth()->user()->role === 'buyer')
             <div class="actions">
                 <a class="button secondary" href="{{ route('driver-roster.index') }}">Manage my drivers</a>
+                <a class="button secondary" href="{{ route('subscriptions.index') }}">Manage plan</a>
                 <a class="button" href="{{ route('market') }}">Browse crops</a>
             </div>
         @else
             <a class="button" href="{{ route('market') }}">Browse crops</a>
         @endif
     </div>
+
+    @if ($commissions->isNotEmpty())
+        <h2>Platform service charges</h2>
+        <div class="stack" style="margin-bottom:24px">
+            @foreach ($commissions as $commission)
+                <section class="card">
+                    <div class="page-head">
+                        <div>
+                            <h3>{{ $commission->transaction->listing->crop_name }} · Deal {{ $commission->transaction->deal_code }}</h3>
+                            <p class="small muted">
+                                Platform commission: ₹{{ number_format((float) $commission->commission_amount, 2) }}
+                                · {{ ucfirst($commission->payment_status) }}
+                            </p>
+                        </div>
+                        @if ($commission->payment_status === 'pending')
+                            <a class="button" href="{{ route('payments.commissions.show', $commission) }}">View UPI payment</a>
+                        @endif
+                    </div>
+                    @if ($commission->paymentRequest)
+                        <p class="small muted">
+                            Payment reference: {{ $commission->paymentRequest->reference }}
+                            · {{ ucfirst($commission->paymentRequest->status) }}
+                        </p>
+                    @endif
+                </section>
+            @endforeach
+        </div>
+    @endif
 
     @if ($transactions->isNotEmpty())
         <h2>Accepted deals & delivery</h2>
@@ -28,12 +60,16 @@
                     <div class="page-head">
                         <div>
                             <h3>{{ $transaction->listing->crop_name }} · {{ $transaction->agreed_quantity }} quintal</h3>
+                            <p class="small muted">Deal ID: {{ $transaction->deal_code }}</p>
                             <p class="listing-location">
                                 {{ auth()->user()->role === 'farmer' ? 'Buyer' : 'Farmer' }}:
                                 {{ auth()->user()->role === 'farmer' ? $transaction->buyer->name : $transaction->farmer->name }}
                             </p>
                         </div>
-                        <span class="status">{{ str_replace('_', ' ', $transaction->delivery_status) }}</span>
+                        <div class="actions">
+                            <span class="status">Deal: {{ str_replace('_', ' ', $transaction->status) }}</span>
+                            <span class="status">Delivery: {{ str_replace('_', ' ', $transaction->delivery_status) }}</span>
+                        </div>
                     </div>
                     <a class="button secondary" href="{{ route('transactions.delivery', $transaction) }}">View deal & delivery</a>
                 </section>

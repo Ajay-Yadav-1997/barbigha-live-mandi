@@ -28,6 +28,7 @@ class DeliveryTrackingController extends Controller
         foreach ($transactions as $transaction) {
             $deliveries[] = [
                 'id' => $transaction->id,
+                'deal_code' => $transaction->deal_code,
                 'status' => $transaction->delivery_status,
                 'crop' => $transaction->listing->crop_name,
                 'quantity_quintal' => $transaction->agreed_quantity,

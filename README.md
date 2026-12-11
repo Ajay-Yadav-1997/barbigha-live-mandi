@@ -26,13 +26,44 @@ Configure the database connection in `.env` before migrating. Open `http://127.0
 3. Farmers can publish crops and manage incoming offers from `/dashboard`.
 4. Farmers must upload a clear crop photo when publishing a listing. Buyers can see that photo on the marketplace and listing details before sending an offer.
 5. Buyers can browse available crops at `/market`, send an offer on a listing, and follow its status from their dashboard.
-6. Farmers can accept or decline pending offers. Accepting an offer creates a transaction record.
+6. Farmers and buyers can accept, decline, or counter the current offer when it is their turn to respond. Buyers can revise an offer while it is waiting for the farmer. Every proposal is kept in an immutable revision history, and accepting a counter-offer records the exact accepted revision on the deal. Offers expire three days after the latest proposal; expired offers cannot be accepted, declined, or countered, and the buyer can submit a new revision. The offer page shows the response deadline. Laravel's scheduler expires offers automatically; a stale offer is also expired when a participant next tries to act on it. Accepting creates a confirmed transaction with a public Deal ID. The deal page keeps an event history of acceptance and delivery progress. The farmer or buyer may cancel before delivery approval; after approval, only an administrator may cancel before delivery is confirmed. Buyer delivery confirmation completes the deal; completed deals require a separate dispute/refund process instead of cancellation.
+7. Admins can configure effective-dated commission rules and review generated/pending commission reports at `/admin/commissions`. Commission is snapshotted when a deal is accepted. A commission payer can request a fixed-amount UPI payment from their dashboard, submit the UTR and proof, and see its verification history. An administrator must confirm the actual business-account credit under `/admin/payments` before the commission is marked paid; an uploaded screenshot alone never verifies payment. Paid subscription plans use the same manual UPI verification; the user's access stays pending until an administrator confirms the actual credit. A deal summary PDF is created when a deal is accepted. Commission, subscription and payment receipt PDFs are created only after payment verification. A cancelled deal with a collected commission opens an admin refund review; refund receipts are issued only after an administrator confirms the actual outbound bank debit.
+
+Farmers and buyers can manage plans at `/subscriptions`. Free plans preserve the existing unlimited listing/offer behavior until an administrator sets caps. Paid plans are seeded inactive and must be configured with a positive price, duration, features and optional limits under `/admin/subscriptions` before activation. Farmer limits count open listings; buyer limits count pending offer threads. The plan name, price, duration and limits are snapshotted when purchased. A verified plan change during a paid period is queued to start after the current period; there is no proration or automatic refund. The page shows an on-screen expiry reminder within seven days; outbound email/SMS reminders are not implemented.
+
+Authenticated API clients can create offers with `POST /api/offers` and use `POST /api/offers/{offer}/counter`, `/accept`, or `/reject` to respond to the current revision. Only the designated recipient can respond; all prices are rechecked against the listing's mandi minimum on the server. Deals can be cancelled with `POST /api/transactions/{transaction}/cancel` and a required `cancellation_reason`. Participant cancellation rules match the web workflow; admin cancellation is available from the admin transactions page.
 
 ## Admin panel
 
-Sign in with an account whose role is `admin`, then open `/admin`. The panel provides marketplace totals, user search and reversible account suspension/reactivation, driver approvals and assignment counts, listing visibility moderation, offer and transaction monitoring, and an audit log of admin changes. Suspending an account blocks web and authenticated API access; admin accounts cannot be suspended from the panel.
+Sign in with an account whose role is `admin`, then open `/admin`. The panel provides marketplace totals, user search and reversible account suspension/reactivation, driver approvals and assignment counts, listing visibility moderation, offer and transaction monitoring, commission rules, manual UPI payment verification, and an audit log of admin changes. Suspending an account blocks web and authenticated API access; admin accounts cannot be suspended from the panel.
 
-Hidden listings are removed from web/API browsing and cannot receive or accept offers. Admins can restore them later. Offers, crop transactions, delivery records, and manual payment references are view-only; recorded payments are not verified transfers. There is no public admin registration or role editor. Set up the first administrator from a trusted existing account through the database.
+Hidden listings are removed from web/API browsing and cannot receive or accept offers. Admins can restore them later. Offers, crop transactions, and delivery records are view-only. Direct-to-driver delivery payment references remain records only; platform commission payments have a separate admin verification workflow. There is no public admin registration or role editor. Set up the first administrator from a trusted existing account through the database.
+
+Commission rules support percentage or fixed amounts, farmer or buyer payer selection, and either the crop amount or the recorded net deal amount as the calculation base. The crop-amount base excludes transport and loading charges. Each accepted deal stores the applied rule, rate, base, payer, and amount; later rule changes do not recalculate existing records. If no active rule is effective when a deal is accepted, no commission is created. A pending commission is automatically waived when its deal is cancelled. A commission already marked paid is not falsely marked refunded; it is flagged for refund review until an actual refund is verified.
+
+To enable commission payments, an administrator configures a business-owned UPI ID and optional QR code at `/admin/payments/settings`. Check the UPI account ownership outside the app before saving it. The payer sees a unique payment reference and server-calculated amount, then submits a UTR and image proof. Proof files are stored privately and only administrators can download them. Admin review records a separate verification history; the admin must check the actual bank/UPI credit before confirming payment. If a previously cancelled deal has an in-flight payment that is later confirmed as credited, it is recorded as collected and flagged for refund review.
+
+### Deal and payment PDFs
+
+The app stores immutable document snapshots and line items. Farmer and buyer accounts can view and download the deal summary from the deal delivery page. It shows the agreed crop, quantity, unit rate, recorded charges/deductions, final agreed amount and participant details. Crop-sale payment terms are not stored, so the document says that the parties agree them directly. The deal summary is a sale record, not a GST Tax Invoice. Once an admin verifies a platform commission payment or subscription payment against actual account credit, separate commission/subscription and payment receipt PDFs become viewable and downloadable from that user's payment page. Document numbers and source keys are unique; another account cannot download a user's payment receipt. Refund receipts are generated for verified commission refunds only.
+
+### Commission refund review
+
+When a deal is cancelled after its platform commission was collected, the app opens one refund-review case for that commission. If a commission payment is verified after the deal was already cancelled, the case is opened at verification time. An admin can record one or more partial refunds, up to the collected commission total, or close the review without recording another refund. Each refund requires a unique bank/UPI reference and an explicit confirmation that the actual outbound debit was checked in the business account. Partial refunds leave the commission marked collected until the full amount is returned; only then does the commission status become `refunded`. A refund receipt PDF records each verified refund and is available to the commission payer. The platform does not refund farmer-buyer crop-sale money or subscription payments in this module.
+
+To test locally, cancel a deal after its commission has been verified, then open `/admin/refunds`. Enter the amount that was actually sent back, the bank/UPI debit reference, and confirm the debit checkbox. The commission payer can check the review and download receipts from the commission payment page. Run `php artisan test tests/Feature/RefundTest.php` for the refund workflow tests.
+
+### Revenue reports
+
+Administrators can open `/admin/reports/revenue` and choose a date range with daily, weekly, monthly, or yearly grouping. Commission generated is grouped by its calculation date; verified commission/subscription collections use the admin bank-credit verification date; refunds use the recorded bank-debit date. Pending commission is grouped by calculation date, while pending payment proofs are grouped by submission date and include only submissions still awaiting review. Net platform collections equal verified commissions less recorded refunds, plus verified subscription revenue. Crop-sale proceeds and driver payments are excluded because the platform does not collect them. Run `php artisan test tests/Feature/AdminRevenueReportTest.php` to test the report.
+
+### UPI commission module ko manually test karein
+
+1. Admin account se `/admin/payments/settings` kholkar apna verified business UPI ID aur optional QR image save karein.
+2. Farmer/buyer account se dashboard par pending commission ke `View UPI payment` button ko kholen. App amount aur unique payment reference khud banata hai; browser se amount badla nahi ja sakta.
+3. Sirf platform commission UPI se bhejein—farmer-buyer crop sale amount nahi. UTR aur payment proof upload karne ke baad status `Pending verification` rahega.
+4. Admin `/admin/payments` par UTR ko actual bank/UPI account credit se milaye. Credit milne par confirmation checkbox tick karke verify karein; screenshot bhar se commission `Paid` nahi hota. Galat/missing credit ko reason ke saath reject karein.
+5. Local regression test chalane ke liye `php artisan test --filter=ManualPaymentTest` run karein. Payment request, submitted transaction aur admin verification history alag database tables mein store hote hain.
 
 ## Local delivery
 
@@ -62,7 +93,7 @@ Driver app endpoints:
 - `POST /api/deliveries/{transaction}/tracking/location` records later points; send `latitude`, `longitude`, and optional `accuracy_m` (limited to 12 updates per minute).
 - `POST /api/deliveries/{transaction}/tracking/stop` stops sharing.
 
-The farmer, buyer, and assigned driver can read the route history from `GET /api/deliveries/{transaction}/tracking`; other accounts are denied. Sharing is limited to an assigned, active delivery, requires driver consent to start, and stops when the buyer confirms delivery. Location history is scheduled for deletion after 30 days; configure Laravel's scheduler to run regularly (for local Windows development, run `php artisan schedule:work`).
+The farmer, buyer, and assigned driver can read the route history from `GET /api/deliveries/{transaction}/tracking`; other accounts are denied. Sharing is limited to an assigned, active delivery, requires driver consent to start, and stops when the buyer confirms delivery. Location history is scheduled for deletion after 30 days; due offers and expired subscriptions are also processed by Laravel's scheduler. Configure it to run regularly (for local Windows development, run `php artisan schedule:work`; on hosted environments, configure the provider's cron to run `php artisan schedule:run` every minute).
 
 The browser tracking page sends GPS points to the same tracking API. A future native mobile app must request OS location permission, clearly explain sharing, and only send authenticated GPS updates while the driver has opted in for an active delivery. Neither the API nor the browser page guarantees tracking after a device loses network coverage or suspends the page. Use HTTPS in deployment and protect bearer tokens as credentials.
 
@@ -74,6 +105,7 @@ Before deploying, prepare:
 
 - A managed MySQL database. Do not use the checked-in SQLite database for production; Vercel instances do not provide durable local storage.
 - An S3-compatible object storage bucket for crop photos and delivery proof uploads. The Laravel S3 adapter is included. Vercel's local container filesystem is not durable, so do not use the `public` filesystem disk for production uploads. Uploaded files are linked directly, so the bucket or its CDN must provide public object URLs.
+- A separate private S3-compatible bucket for payment-proof uploads. Keep it private; do not serve proofs from the public crop-photo bucket.
 
 In the Vercel project's **Settings → Environment Variables**, set the following for Production (and Preview if needed):
 
@@ -89,13 +121,15 @@ DB_PASSWORD
 SESSION_DRIVER=database
 CACHE_STORE=database
 FILESYSTEM_UPLOAD_DISK=s3
+FILESYSTEM_PRIVATE_UPLOAD_DISK=private_uploads_s3
 AWS_ACCESS_KEY_ID
 AWS_SECRET_ACCESS_KEY
 AWS_DEFAULT_REGION
 AWS_BUCKET
+AWS_PRIVATE_BUCKET
 ```
 
-Set `APP_ENV=production` and `APP_DEBUG=false` as well. If your object-storage provider requires it, also set `AWS_ENDPOINT`, `AWS_URL`, and `AWS_USE_PATH_STYLE_ENDPOINT`. Add `DATA_GOV_IN_API_KEY` if you want the official mandi-rate integration. Keep all credentials in Vercel or an uncommitted local `.env`; never commit them to GitHub. `QUEUE_CONNECTION=sync` is configured because Vercel does not run a persistent Laravel queue worker.
+Set `APP_ENV=production` and `APP_DEBUG=false` as well. If your object-storage provider requires it, also set `AWS_ENDPOINT`, `AWS_URL`, `AWS_PRIVATE_URL`, and `AWS_USE_PATH_STYLE_ENDPOINT`. Add `DATA_GOV_IN_API_KEY` if you want the official mandi-rate integration. Keep all credentials in Vercel or an uncommitted local `.env`; never commit them to GitHub. `QUEUE_CONNECTION=sync` is configured because Vercel does not run a persistent Laravel queue worker.
 
 Before serving real traffic, run database migrations once against the managed production database from a trusted machine or release pipeline configured with the same production `DB_*` values:
 
@@ -103,7 +137,7 @@ Before serving real traffic, run database migrations once against the managed pr
 php artisan migrate --force
 ```
 
-Do not run migrations at container startup. After adding environment variables, deploy or redeploy the project. Verify the home page and `/up`; test registration/login and photo uploads after confirming the database and S3-compatible bucket are reachable. Vercel deployments do not run persistent queue workers or Laravel's scheduler; configure separate managed workers/scheduled invocations if you enable background jobs or scheduled tasks.
+Do not run migrations at container startup. After adding environment variables, deploy or redeploy the project. Verify the home page and `/up`; test registration/login, public photo uploads, and private payment-proof review after confirming the database and both S3-compatible buckets are reachable. Vercel deployments do not run persistent queue workers or Laravel's scheduler; configure separate managed workers/scheduled invocations if you enable background jobs or scheduled tasks.
 
 ## Mandi reference and minimum bid
 

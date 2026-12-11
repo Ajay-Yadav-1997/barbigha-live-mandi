@@ -6,9 +6,13 @@ use App\Http\Controllers\Controller;
 use App\Models\CropListing;
 use App\Models\Offer;
 use App\Models\Transaction;
+use App\Models\User;
 use App\Services\MandiRateService;
+use App\Services\SubscriptionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 class ListingController extends Controller
 {
@@ -16,7 +20,11 @@ class ListingController extends Controller
      * Farmer creates a new crop listing
      * POST /api/listings
      */
-    public function store(Request $request, MandiRateService $rates)
+    public function store(
+        Request $request,
+        MandiRateService $rates,
+        SubscriptionService $subscriptions,
+    )
     {
         $user = Auth::user();
         if (!$user) {
@@ -38,32 +46,60 @@ class ListingController extends Controller
             'photo'            => 'required|image|mimes:jpg,jpeg,png,webp|max:4096',
         ]);
 
-        $photoPath = null;
-        if ($request->hasFile('photo')) {
-            $photoPath = $request->file('photo')->store('crop-photos', config('filesystems.upload_disk'));
+        $farmerId = $user->role === 'agent' ? ($request->farmer_id ?? $user->id) : $user->id;
+        $owner = User::query()->findOrFail($farmerId);
+        abort_unless($owner->role === 'farmer' || $owner->id === $user->id, 403, 'An agent can create a listing only for a farmer or their own account.');
+        if ($owner->role === 'farmer') {
+            $subscriptions->assertCanCreateListing($owner);
         }
 
         $district = $user->district ?? 'Sheikhpura';
         $reference = $rates->getReferenceRate($data['crop_name'], $district);
+        $photoPath = $request->file('photo')->store('crop-photos', config('filesystems.upload_disk'));
+        abort_if($photoPath === false, 500, 'Crop photo could not be stored.');
+        $saved = false;
 
-        $listing = CropListing::create([
-            'farmer_id'        => $user->role === 'agent' ? ($request->farmer_id ?? $user->id) : $user->id,
-            'crop_name'        => $data['crop_name'],
-            'crop_type'        => $data['crop_type'] ?? null,
-            'quantity_quintal' => $data['quantity_quintal'],
-            'village'          => $data['village'],
-            'district'         => $district,
-            'photo_path'       => $photoPath,
-            'expected_price'   => $data['expected_price'] ?? null,
-            'reference_price_per_quintal' => $reference['reference_price'],
-            'floor_price_per_quintal' => $reference['floor_price'],
-            'mandi_market' => $reference['mandi_market'],
-            'quality_grade' => $data['quality_grade'] ?? 'A',
-            'notes'            => $data['notes'] ?? null,
-            'status'           => 'listed',
-            'created_by_agent' => $user->role === 'agent',
-            'agent_id'         => $user->role === 'agent' ? $user->id : null,
-        ]);
+        try {
+            $listing = DB::transaction(function () use (
+                $data,
+                $user,
+                $farmerId,
+                $district,
+                $reference,
+                $photoPath,
+                $subscriptions,
+            ): CropListing {
+                $owner = User::query()->lockForUpdate()->findOrFail($farmerId);
+                abort_unless($owner->role === 'farmer' || $owner->id === $user->id, 403);
+                if ($owner->role === 'farmer') {
+                    $subscriptions->assertCanCreateListing($owner);
+                }
+
+                return CropListing::create([
+                    'farmer_id' => $farmerId,
+                    'crop_name' => $data['crop_name'],
+                    'crop_type' => $data['crop_type'] ?? null,
+                    'quantity_quintal' => $data['quantity_quintal'],
+                    'village' => $data['village'],
+                    'district' => $district,
+                    'photo_path' => $photoPath,
+                    'expected_price' => $data['expected_price'] ?? null,
+                    'reference_price_per_quintal' => $reference['reference_price'],
+                    'floor_price_per_quintal' => $reference['floor_price'],
+                    'mandi_market' => $reference['mandi_market'],
+                    'quality_grade' => $data['quality_grade'] ?? 'A',
+                    'notes' => $data['notes'] ?? null,
+                    'status' => 'listed',
+                    'created_by_agent' => $user->role === 'agent',
+                    'agent_id' => $user->role === 'agent' ? $user->id : null,
+                ]);
+            });
+            $saved = true;
+        } finally {
+            if (! $saved) {
+                Storage::disk(config('filesystems.upload_disk'))->delete($photoPath);
+            }
+        }
 
         return response()->json([
             'message' => 'लिस्टिंग सफलतापूर्वक बन गई',

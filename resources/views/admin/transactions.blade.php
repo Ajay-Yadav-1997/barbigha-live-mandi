@@ -15,11 +15,11 @@
         <div class="panel-head"><div><h2>Marketplace transactions</h2><p>{{ number_format($transactions->total()) }} matching records</p></div></div>
         <div class="table-wrap">
             <table class="data-table">
-                <thead><tr><th>Deal</th><th>Farmer / buyer</th><th>Crop amount</th><th>Driver / fee</th><th>Delivery / payment record</th></tr></thead>
+                <thead><tr><th>Deal</th><th>Farmer / buyer</th><th>Crop amount</th><th>Driver / fee</th><th>Delivery / payment record</th><th>Action</th></tr></thead>
                 <tbody>
                 @forelse ($transactions as $transaction)
                     <tr>
-                        <td><span class="primary-cell">#{{ $transaction->id }} · {{ $transaction->listing->crop_name }}</span><span class="secondary-cell">{{ str_replace('_', ' ', $transaction->status) }} · {{ $transaction->created_at->format('d M Y') }}</span></td>
+                        <td><span class="primary-cell">{{ $transaction->deal_code }} · {{ $transaction->listing->crop_name }}</span><span class="secondary-cell">{{ str_replace('_', ' ', $transaction->status) }} · {{ $transaction->created_at->format('d M Y') }}</span></td>
                         <td><span class="primary-cell">{{ $transaction->farmer->name }}</span><span class="secondary-cell">Buyer: {{ $transaction->buyer->name }}</span></td>
                         <td class="money">₹{{ number_format((float) $transaction->final_amount, 2) }}</td>
                         <td>{{ $transaction->deliveryPartner?->name ?? 'Not assigned' }}<span class="secondary-cell">{{ $transaction->delivery_fee !== null ? 'Fee ₹'.number_format((float) $transaction->delivery_fee, 2) : 'No quote' }}</span></td>
@@ -32,9 +32,22 @@
                                 <span class="secondary-cell"><a class="panel-link" href="{{ \Illuminate\Support\Facades\Storage::disk(config('filesystems.upload_disk'))->url($transaction->delivery_proof_path) }}" target="_blank" rel="noopener">View delivery proof ↗</a></span>
                             @endif
                         </td>
+                        <td>
+                            @if (! in_array($transaction->status, ['completed', 'cancelled'], true)
+                                && ! in_array($transaction->delivery_status, ['delivered', 'paid', 'cancelled'], true))
+                                <form method="post" action="{{ route('admin.transactions.cancel', $transaction) }}">
+                                    @csrf
+                                    <label for="cancellation_reason_{{ $transaction->id }}">Cancellation reason</label>
+                                    <input id="cancellation_reason_{{ $transaction->id }}" name="cancellation_reason" maxlength="500" placeholder="Reason" required>
+                                    <button class="button danger" type="submit">Cancel deal</button>
+                                </form>
+                            @else
+                                <span class="secondary-cell">No action available</span>
+                            @endif
+                        </td>
                     </tr>
                 @empty
-                    <tr><td class="empty-state" colspan="5">No transactions match those filters.</td></tr>
+                    <tr><td class="empty-state" colspan="6">No transactions match those filters.</td></tr>
                 @endforelse
                 </tbody>
             </table>

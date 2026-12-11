@@ -3,10 +3,16 @@
 namespace App\Http\Controllers;
 
 use App\Models\AdminActivityLog;
+use App\Models\Commission;
 use App\Models\CropListing;
+use App\Models\ManualPaymentTransaction;
 use App\Models\Offer;
+use App\Models\Refund;
+use App\Models\RefundCase;
+use App\Models\UserSubscription;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\DealLifecycleService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -23,13 +29,53 @@ class AdminController extends Controller
             'users' => User::query()->count(),
             'active_users' => User::query()->where('is_active', true)->count(),
             'suspended_users' => User::query()->where('is_active', false)->count(),
-            'pending_drivers' => User::query()->where('role', 'delivery_partner')->where('is_verified', false)->count(),
+            'pending_drivers' => User::query()->where('role', 'delivery_p artner')->where('is_verified', false)->count(),
             'active_listings' => CropListing::query()->whereIn('status', ['listed', 'offers_received'])->where('is_hidden', false)->count(),
             'hidden_listings' => CropListing::query()->where('is_hidden', true)->count(),
             'pending_offers' => Offer::query()->where('status', 'pending')->count(),
             'transactions' => Transaction::query()->count(),
             'active_deliveries' => Transaction::query()->whereIn('delivery_status', ['agreed', 'picked_up'])->count(),
             'recorded_driver_payments' => Transaction::query()->where('delivery_status', 'paid')->sum('delivery_fee'),
+            'commission_generated' => Commission::query()->sum('commission_amount'),
+            'commission_collected' => max(
+                0,
+                (float) Commission::query()->whereIn('payment_status', ['paid', 'refunded'])->sum('commission_amount')
+                    - (float) Refund::query()->sum('amount'),
+            ),
+            'commission_pending' => Commission::query()->where('payment_status', 'pending')->sum('commission_amount'),
+            'pending_refund_cases' => RefundCase::query()
+                ->whereIn('status', ['pending_review', 'partially_refunded'])
+                ->count(),
+            'verified_refunds' => Refund::query()->sum('amount'),
+            'pending_payment_verifications' => ManualPaymentTransaction::query()
+                ->where('payment_transactions.status', 'pending_verification')
+                ->count(),
+            'pending_payment_amount' => ManualPaymentTransaction::query()
+                ->where('payment_transactions.status', 'pending_verification')
+                ->join('payment_requests', 'payment_requests.id', '=', 'payment_transactions.payment_request_id')
+                ->sum('payment_requests.amount'),
+            'subscription_revenue' => ManualPaymentTransaction::query()
+                ->where('payment_transactions.status', 'verified')
+                ->join('payment_requests', 'payment_requests.id', '=', 'payment_transactions.payment_request_id')
+                ->where('payment_requests.purpose', 'subscription')
+                ->sum('payment_requests.amount'),
+            'active_subscriptions' => UserSubscription::query()
+                ->where('status', 'active')
+                ->where('starts_at', '<=', now())
+                ->where('expires_at', '>', now())
+                ->count(),
+            'pending_subscriptions' => UserSubscription::query()
+                ->where('status', 'pending_payment')
+                ->count(),
+            'expired_subscriptions' => UserSubscription::query()
+                ->where(function ($subscriptions): void {
+                    $subscriptions->where('status', 'expired')
+                        ->orWhere(function ($subscriptions): void {
+                            $subscriptions->where('status', 'active')
+                                ->where('expires_at', '<=', now());
+                        });
+                })
+                ->count(),
         ];
 
         $recentTransactions = Transaction::query()
@@ -59,9 +105,9 @@ class AdminController extends Controller
         if ($request->filled('q')) {
             $search = trim((string) $request->query('q'));
             $query->where(function ($users) use ($search): void {
-                $users->where('name', 'like', '%' . $search . '%')
-                    ->orWhere('phone', 'like', '%' . $search . '%')
-                    ->orWhere('email', 'like', '%' . $search . '%');
+                $users->where('name', 'like', '%'.$search.'%')
+                    ->orWhere('phone', 'like', '%'.$search.'%')
+                    ->orWhere('email', 'like', '%'.$search.'%');
             });
         }
 
@@ -164,10 +210,10 @@ class AdminController extends Controller
         if ($request->filled('q')) {
             $search = trim((string) $request->query('q'));
             $query->where(function ($listings) use ($search): void {
-                $listings->where('crop_name', 'like', '%' . $search . '%')
-                    ->orWhere('village', 'like', '%' . $search . '%')
-                    ->orWhere('district', 'like', '%' . $search . '%')
-                    ->orWhereHas('farmer', fn ($farmer) => $farmer->where('name', 'like', '%' . $search . '%'));
+                $listings->where('crop_name', 'like', '%'.$search.'%')
+                    ->orWhere('village', 'like', '%'.$search.'%')
+                    ->orWhere('district', 'like', '%'.$search.'%')
+                    ->orWhereHas('farmer', fn ($farmer) => $farmer->where('name', 'like', '%'.$search.'%'));
             });
         }
 
@@ -253,7 +299,7 @@ class AdminController extends Controller
     public function transactions(Request $request): View
     {
         $statuses = ['accepted', 'pickup_scheduled', 'weighed', 'payment_pending', 'payment_completed', 'disputed', 'completed', 'cancelled'];
-        $deliveryStatuses = ['not_requested', 'quoted', 'agreed', 'picked_up', 'delivered', 'paid'];
+        $deliveryStatuses = ['not_requested', 'quoted', 'agreed', 'picked_up', 'delivered', 'paid', 'cancelled'];
         $request->validate([
             'q' => ['nullable', 'string', 'max:120'],
             'status' => ['nullable', Rule::in($statuses)],
@@ -272,9 +318,9 @@ class AdminController extends Controller
         if ($request->filled('q')) {
             $search = trim((string) $request->query('q'));
             $query->where(function ($transactions) use ($search): void {
-                $transactions->whereHas('listing', fn ($listing) => $listing->where('crop_name', 'like', '%' . $search . '%'))
-                    ->orWhereHas('farmer', fn ($farmer) => $farmer->where('name', 'like', '%' . $search . '%'))
-                    ->orWhereHas('buyer', fn ($buyer) => $buyer->where('name', 'like', '%' . $search . '%'));
+                $transactions->whereHas('listing', fn ($listing) => $listing->where('crop_name', 'like', '%'.$search.'%'))
+                    ->orWhereHas('farmer', fn ($farmer) => $farmer->where('name', 'like', '%'.$search.'%'))
+                    ->orWhereHas('buyer', fn ($buyer) => $buyer->where('name', 'like', '%'.$search.'%'));
             });
         }
 
@@ -288,6 +334,18 @@ class AdminController extends Controller
                 'delivery_status' => $request->query('delivery_status', ''),
             ],
         ]);
+    }
+
+    public function cancelTransaction(Request $request, Transaction $transaction, DealLifecycleService $lifecycle): RedirectResponse
+    {
+        $data = $request->validate([
+            'cancellation_reason' => ['required', 'string', 'max:500'],
+        ]);
+
+        $lifecycle->cancelByAdmin($transaction, $request->user(), $data['cancellation_reason']);
+
+        return redirect()->route('admin.transactions.index')
+            ->with('status', 'Deal cancelled. The reason has been recorded in the activity log.');
     }
 
     public function activity(): View

@@ -11,6 +11,7 @@
             'picked_up' => 'Crop picked up',
             'delivered' => 'Delivered · payment pending',
             'paid' => 'Delivered · driver paid',
+            'cancelled' => 'Delivery cancelled',
         ];
     @endphp
 
@@ -22,9 +23,64 @@
                 {{ $transaction->agreed_quantity }} quintal ·
                 Farmer: {{ $transaction->farmer->name }} · Buyer: {{ $transaction->buyer->name }}
             </p>
+            <p class="small muted">Deal ID: {{ $transaction->deal_code }}</p>
+            <p class="small muted">Deal status: {{ str_replace('_', ' ', $transaction->status) }}</p>
+            @if (in_array(auth()->id(), [$transaction->farmer_id, $transaction->buyer_id], true)
+                && ($dealSummary = $transaction->invoices->firstWhere('document_type', 'deal_summary')))
+                <p class="actions">
+                    <a class="button secondary" href="{{ route('documents.show', $dealSummary) }}" target="_blank" rel="noopener">View deal summary PDF</a>
+                    <a class="button secondary" href="{{ route('documents.download', $dealSummary) }}">Download deal summary PDF</a>
+                </p>
+            @endif
         </div>
         <span class="status">{{ $statusLabels[$transaction->delivery_status] ?? $transaction->delivery_status }}</span>
     </div>
+
+    <section class="card" style="margin-bottom:16px">
+        <h2>Deal history</h2>
+        <div class="stack">
+            @foreach ($transaction->events as $event)
+                <div class="offer-row">
+                    <div>
+                        <strong>{{ ucfirst(str_replace('_', ' ', $event->event_type)) }}</strong>
+                        <div class="small muted">
+                            {{ $event->actor?->name ?? 'System' }} · {{ $event->created_at->format('d M Y, h:i A') }}
+                        </div>
+                        @if ($event->from_status || $event->to_status)
+                            <div class="small muted">
+                                {{ ucfirst($event->status_type) }} status:
+                                {{ $event->from_status ? str_replace('_', ' ', $event->from_status).' → ' : '' }}
+                                {{ str_replace('_', ' ', $event->to_status) }}
+                            </div>
+                        @endif
+                        @if (($event->metadata['verified'] ?? null) === false)
+                            <div class="small muted">Payment recorded by the buyer; not verified by the platform.</div>
+                        @endif
+                        @if ($event->event_type === 'deal_cancelled' && ! empty($event->metadata['reason']))
+                            <div class="small muted">Reason: {{ $event->metadata['reason'] }}</div>
+                        @endif
+                    </div>
+                </div>
+            @endforeach
+        </div>
+    </section>
+
+    @if (in_array(auth()->id(), [$transaction->farmer_id, $transaction->buyer_id], true)
+        && in_array($transaction->delivery_status, ['not_requested', 'quoted'], true)
+        && ! in_array($transaction->status, ['completed', 'cancelled'], true))
+        <section class="card" style="margin-top:16px">
+            <h2>Cancel deal</h2>
+            <p class="small muted">Either party can cancel before the farmer approves the delivery quote. After approval, contact an administrator.</p>
+            <form method="post" action="{{ route('transactions.cancel', $transaction) }}">
+                @csrf
+                <div class="field">
+                    <label for="cancellation_reason">Reason for cancellation</label>
+                    <textarea id="cancellation_reason" name="cancellation_reason" maxlength="500" required>{{ old('cancellation_reason') }}</textarea>
+                </div>
+                <button class="button danger" type="submit">Cancel deal</button>
+            </form>
+        </section>
+    @endif
 
     <section class="card delivery-guidance">
         <h2>Transparent delivery charge</h2>

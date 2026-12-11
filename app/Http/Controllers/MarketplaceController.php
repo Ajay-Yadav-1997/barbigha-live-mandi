@@ -2,16 +2,22 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Commission;
 use App\Models\CropListing;
 use App\Models\Offer;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\DealEventService;
+use App\Services\DealLifecycleService;
 use App\Services\MandiRateService;
+use App\Services\OfferNegotiationService;
+use App\Services\SubscriptionService;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 
 class MarketplaceController extends Controller
 {
@@ -47,6 +53,12 @@ class MarketplaceController extends Controller
             return view('market.driver-dashboard', compact('deliveries'));
         }
 
+        $commissions = Commission::query()
+            ->with(['transaction.listing', 'paymentRequest'])
+            ->where('payer_user_id', $user->id)
+            ->latest('calculated_at')
+            ->get();
+
         if ($user->role === 'farmer') {
             $listings = CropListing::with(['pendingOffers.buyer'])
                 ->where('farmer_id', $user->id)
@@ -57,7 +69,7 @@ class MarketplaceController extends Controller
                 ->latest()
                 ->get();
 
-            return view('market.dashboard', compact('listings', 'transactions'));
+            return view('market.dashboard', compact('listings', 'transactions', 'commissions'));
         }
 
         abort_unless($user->role === 'buyer', 403);
@@ -71,7 +83,7 @@ class MarketplaceController extends Controller
             ->latest()
             ->get();
 
-        return view('market.dashboard', compact('offers', 'transactions'));
+        return view('market.dashboard', compact('offers', 'transactions', 'commissions'));
     }
 
     public function browse(Request $request): View
@@ -82,11 +94,11 @@ class MarketplaceController extends Controller
             ->latest();
 
         if ($request->filled('crop')) {
-            $query->where('crop_name', 'like', '%' . $request->string('crop') . '%');
+            $query->where('crop_name', 'like', '%'.$request->string('crop').'%');
         }
 
         if ($request->filled('village')) {
-            $query->where('village', 'like', '%' . $request->string('village') . '%');
+            $query->where('village', 'like', '%'.$request->string('village').'%');
         }
 
         return view('market.browse', [
@@ -103,7 +115,11 @@ class MarketplaceController extends Controller
         return view('market.create-listing');
     }
 
-    public function storeListing(Request $request, MandiRateService $rates): RedirectResponse
+    public function storeListing(
+        Request $request,
+        MandiRateService $rates,
+        SubscriptionService $subscriptions,
+    ): RedirectResponse
     {
         $farmer = $request->user();
         abort_unless($farmer->role === 'farmer', 403);
@@ -119,22 +135,37 @@ class MarketplaceController extends Controller
             'photo' => ['required', 'image', 'mimes:jpg,jpeg,png,webp', 'max:4096'],
         ]);
 
-        $photoPath = $data['photo']->store('crop-photos', config('filesystems.upload_disk'));
+        $photo = $data['photo'];
         unset($data['photo']);
 
         $reference = $rates->getReferenceRate($data['crop_name'], $farmer->district);
+        $photoPath = $photo->store('crop-photos', config('filesystems.upload_disk'));
+        abort_if($photoPath === false, 500, 'Crop photo could not be stored.');
+        $saved = false;
 
-        $listing = CropListing::create([
-            ...$data,
-            'farmer_id' => $farmer->id,
-            'district' => $farmer->district ?: 'Sheikhpura',
-            'photo_path' => $photoPath,
-            'reference_price_per_quintal' => $reference['reference_price'],
-            'floor_price_per_quintal' => $reference['floor_price'],
-            'mandi_market' => $reference['mandi_market'],
-            'quality_grade' => $data['quality_grade'] ?? 'A',
-            'status' => 'listed',
-        ]);
+        try {
+            $listing = DB::transaction(function () use ($data, $farmer, $reference, $photoPath, $subscriptions): CropListing {
+                $lockedFarmer = User::query()->lockForUpdate()->findOrFail($farmer->id);
+                $subscriptions->assertCanCreateListing($lockedFarmer);
+
+                return CropListing::create([
+                    ...$data,
+                    'farmer_id' => $lockedFarmer->id,
+                    'district' => $lockedFarmer->district ?: 'Sheikhpura',
+                    'photo_path' => $photoPath,
+                    'reference_price_per_quintal' => $reference['reference_price'],
+                    'floor_price_per_quintal' => $reference['floor_price'],
+                    'mandi_market' => $reference['mandi_market'],
+                    'quality_grade' => $data['quality_grade'] ?? 'A',
+                    'status' => 'listed',
+                ]);
+            });
+            $saved = true;
+        } finally {
+            if (! $saved) {
+                Storage::disk(config('filesystems.upload_disk'))->delete($photoPath);
+            }
+        }
 
         return redirect()
             ->route('listings.show', $listing)
@@ -152,7 +183,15 @@ class MarketplaceController extends Controller
             abort_unless(in_array($lockedListing->status, ['listed', 'offers_received'], true), 409, 'This listing can no longer be cancelled.');
 
             $lockedListing->update(['status' => 'cancelled']);
-            $lockedListing->offers()->where('status', 'pending')->update(['status' => 'rejected']);
+            foreach ($lockedListing->offers()->where('status', 'pending')->lockForUpdate()->get() as $offer) {
+                $offer->revisions()
+                    ->where('status', 'pending')
+                    ->update(['status' => 'rejected', 'responded_at' => now()]);
+                $offer->update([
+                    'status' => 'rejected',
+                    'pending_recipient_id' => null,
+                ]);
+            }
         });
 
         return redirect()->route('dashboard')->with('status', 'Your listing has been cancelled.');
@@ -166,23 +205,24 @@ class MarketplaceController extends Controller
         $listing->load('farmer');
         $isOwner = $user && $listing->farmer_id === $user->id;
         $offers = $isOwner
-            ? $listing->offers()->with('buyer')->latest()->get()
+            ? $listing->offers()->with(['buyer', 'revisions.proposer', 'revisions.recipient'])->latest()->get()
             : collect();
         $myOffer = $user && $user->role === 'buyer'
-            ? $listing->offers()->where('buyer_id', $user->id)->first()
+            ? $listing->offers()
+                ->with(['revisions.proposer', 'revisions.recipient'])
+                ->where('buyer_id', $user->id)
+                ->first()
             : null;
 
         return view('market.show-listing', compact('listing', 'isOwner', 'offers', 'myOffer'));
     }
 
-    public function storeOffer(Request $request, CropListing $listing): RedirectResponse
-    {
+    public function storeOffer(
+        Request $request,
+        CropListing $listing,
+        OfferNegotiationService $negotiations,
+    ): RedirectResponse {
         $buyer = $request->user();
-        abort_unless($buyer->role === 'buyer', 403);
-        abort_if($listing->is_hidden, 404);
-        abort_if($listing->farmer_id === $buyer->id, 403, 'You cannot make an offer on your own listing.');
-        abort_unless(in_array($listing->status, ['listed', 'offers_received'], true), 409, 'This listing is no longer open for offers.');
-
         $data = $request->validate([
             'price_per_quintal' => ['required', 'numeric', 'min:100'],
             'transport_cost' => ['nullable', 'numeric', 'min:0'],
@@ -191,105 +231,39 @@ class MarketplaceController extends Controller
             'message' => ['nullable', 'string', 'max:300'],
         ]);
 
-        $transport = (float) ($data['transport_cost'] ?? 0);
-        $loading = (float) ($data['loading_cost'] ?? 0);
-        $other = (float) ($data['other_cost'] ?? 0);
-
-        if ($listing->floor_price_per_quintal !== null
-            && (float) $data['price_per_quintal'] < (float) $listing->floor_price_per_quintal) {
-            return back()->withInput()->withErrors([
-                'price_per_quintal' => 'The bid is below the official mandi floor of ₹'
-                    . number_format((float) $listing->floor_price_per_quintal, 2)
-                    . ' per quintal.',
-            ]);
-        }
-
-        Offer::updateOrCreate(
-            ['crop_listing_id' => $listing->id, 'buyer_id' => $buyer->id],
-            [
-                'price_per_quintal' => $data['price_per_quintal'],
-                'transport_cost' => $transport,
-                'loading_cost' => $loading,
-                'other_cost' => $other,
-                'net_amount' => Offer::calculateNet(
-                    (float) $listing->quantity_quintal,
-                    (float) $data['price_per_quintal'],
-                    $transport,
-                    $loading,
-                    $other,
-                ),
-                'message' => $data['message'] ?? null,
-                'status' => 'pending',
-                'expires_at' => now()->addDays(3),
-            ],
-        );
-
-        if ($listing->status === 'listed') {
-            $listing->update(['status' => 'offers_received']);
-        }
+        $negotiations->submitBuyerOffer($listing, $buyer, $data);
 
         return redirect()->route('listings.show', $listing)->with('status', 'Your offer has been sent to the farmer.');
     }
 
-    public function acceptOffer(Offer $offer): RedirectResponse
+    public function counterOffer(
+        Request $request,
+        Offer $offer,
+        OfferNegotiationService $negotiations,
+    ): RedirectResponse {
+        $data = $request->validate([
+            'price_per_quintal' => ['required', 'numeric', 'min:100'],
+            'transport_cost' => ['nullable', 'numeric', 'min:0'],
+            'loading_cost' => ['nullable', 'numeric', 'min:0'],
+            'other_cost' => ['nullable', 'numeric', 'min:0'],
+            'message' => ['nullable', 'string', 'max:300'],
+        ]);
+        $negotiations->counter($offer, $request->user(), $data);
+
+        return redirect()->route('listings.show', $offer->crop_listing_id)
+            ->with('status', 'Your counter-offer has been sent.');
+    }
+
+    public function acceptOffer(Offer $offer, OfferNegotiationService $negotiations): RedirectResponse
     {
-        $user = Auth::user();
-
-        DB::transaction(function () use ($offer, $user): void {
-            $lockedOffer = Offer::query()->lockForUpdate()->findOrFail($offer->id);
-            $listing = CropListing::query()->lockForUpdate()->findOrFail($lockedOffer->crop_listing_id);
-
-            abort_unless($user->role === 'farmer' && $listing->farmer_id === $user->id, 403);
-            abort_if($listing->is_hidden, 409, 'This listing is hidden from the marketplace.');
-            abort_unless($lockedOffer->status === 'pending', 409, 'This offer is no longer pending.');
-            abort_unless(in_array($listing->status, ['listed', 'offers_received'], true), 409, 'This listing is no longer open.');
-            abort_unless(
-                $listing->floor_price_per_quintal === null
-                    || (float) $lockedOffer->price_per_quintal >= (float) $listing->floor_price_per_quintal,
-                422,
-                'This offer is below the official mandi floor.'
-            );
-
-            Transaction::create([
-                'crop_listing_id' => $listing->id,
-                'offer_id' => $lockedOffer->id,
-                'farmer_id' => $user->id,
-                'buyer_id' => $lockedOffer->buyer_id,
-                'agreed_price_per_quintal' => $lockedOffer->price_per_quintal,
-                'agreed_quantity' => $listing->quantity_quintal,
-                'transport_cost' => $lockedOffer->transport_cost,
-                'loading_cost' => $lockedOffer->loading_cost,
-                'other_deductions' => $lockedOffer->other_cost,
-                'final_amount' => $lockedOffer->net_amount,
-                'status' => 'accepted',
-            ]);
-
-            $lockedOffer->update(['status' => 'accepted']);
-            $listing->update(['status' => 'accepted']);
-
-            Offer::query()
-                ->where('crop_listing_id', $listing->id)
-                ->whereKeyNot($lockedOffer->id)
-                ->where('status', 'pending')
-                ->update(['status' => 'rejected']);
-        });
+        $negotiations->accept($offer, Auth::user());
 
         return redirect()->route('dashboard')->with('status', 'Offer accepted. The transaction has been created.');
     }
 
-    public function rejectOffer(Offer $offer): RedirectResponse
+    public function rejectOffer(Offer $offer, OfferNegotiationService $negotiations): RedirectResponse
     {
-        $user = Auth::user();
-        $listing = $offer->listing;
-
-        abort_unless($user->role === 'farmer' && $listing->farmer_id === $user->id, 403);
-        abort_unless($offer->status === 'pending', 409, 'This offer is no longer pending.');
-
-        $offer->update(['status' => 'rejected']);
-
-        if ($listing->status === 'offers_received' && ! $listing->pendingOffers()->exists()) {
-            $listing->update(['status' => 'listed']);
-        }
+        $negotiations->reject($offer, Auth::user());
 
         return redirect()->route('dashboard')->with('status', 'Offer declined.');
     }
@@ -305,7 +279,7 @@ class MarketplaceController extends Controller
             && $transaction->delivery_partner_id === $user->id;
         abort_unless($isFarmer || $isBuyer || $isAssignedDriver, 403);
 
-        $transaction->load(['listing', 'farmer', 'buyer', 'deliveryPartner']);
+        $transaction->load(['listing', 'farmer', 'buyer', 'deliveryPartner', 'events.actor', 'invoices']);
         $deliveryPartners = $user->role === 'buyer'
             ? $user->managedDeliveryDrivers()
                 ->where('users.is_verified', true)
@@ -317,7 +291,19 @@ class MarketplaceController extends Controller
         return view('market.delivery', compact('transaction', 'deliveryPartners'));
     }
 
-    public function storeDeliveryQuote(Request $request, Transaction $transaction): RedirectResponse
+    public function cancelDeal(Request $request, Transaction $transaction, DealLifecycleService $lifecycle): RedirectResponse
+    {
+        $data = $request->validate([
+            'cancellation_reason' => ['required', 'string', 'max:500'],
+        ]);
+
+        $lifecycle->cancelByParticipant($transaction, $request->user(), $data['cancellation_reason']);
+
+        return redirect()->route('transactions.delivery', $transaction)
+            ->with('status', 'Deal cancelled. The reason has been recorded.');
+    }
+
+    public function storeDeliveryQuote(Request $request, Transaction $transaction, DealEventService $dealEvents): RedirectResponse
     {
         $buyer = $request->user();
         abort_unless($buyer->role === 'buyer' && $transaction->buyer_id === $buyer->id, 403);
@@ -331,7 +317,7 @@ class MarketplaceController extends Controller
             'delivery_toll_fee' => ['nullable', 'numeric', 'min:0', 'max:1000000'],
         ]);
 
-        DB::transaction(function () use ($data, $transaction, $buyer): void {
+        DB::transaction(function () use ($data, $transaction, $buyer, $dealEvents): void {
             $lockedTransaction = Transaction::query()->lockForUpdate()->findOrFail($transaction->id);
             abort_unless(
                 $lockedTransaction->buyer_id === $buyer->id
@@ -354,31 +340,40 @@ class MarketplaceController extends Controller
                     + $tolls,
                 2
             );
+            $previousStatus = $lockedTransaction->delivery_status;
 
             $lockedTransaction->update([
                 ...$data,
                 'delivery_partner_id' => $deliveryPartner->id,
                 'delivery_partner_name' => $deliveryPartner->name,
                 'delivery_partner_phone' => $deliveryPartner->phone,
-                'delivery_vehicle' => trim(($deliveryPartner->vehicle_type ?? '') . ' ' . ($deliveryPartner->vehicle_registration ?? '')),
+                'delivery_vehicle' => trim(($deliveryPartner->vehicle_type ?? '').' '.($deliveryPartner->vehicle_registration ?? '')),
                 'delivery_handling_fee' => $handling,
                 'delivery_toll_fee' => $tolls,
                 'delivery_fee' => $fee,
                 'delivery_status' => 'quoted',
                 'delivery_quoted_at' => now(),
             ]);
+            $dealEvents->record(
+                $lockedTransaction,
+                $buyer,
+                'delivery_quote_submitted',
+                'delivery',
+                $previousStatus,
+                'quoted',
+            );
         });
 
         return redirect()->route('transactions.delivery', $transaction)
             ->with('status', 'Delivery quote sent to the farmer for approval.');
     }
 
-    public function acceptDeliveryQuote(Transaction $transaction): RedirectResponse
+    public function acceptDeliveryQuote(Transaction $transaction, DealEventService $dealEvents): RedirectResponse
     {
         $farmer = Auth::user();
         abort_unless($farmer->role === 'farmer' && $transaction->farmer_id === $farmer->id, 403);
 
-        DB::transaction(function () use ($transaction, $farmer): void {
+        DB::transaction(function () use ($transaction, $farmer, $dealEvents): void {
             $lockedTransaction = Transaction::query()->lockForUpdate()->findOrFail($transaction->id);
             abort_unless(
                 $lockedTransaction->farmer_id === $farmer->id
@@ -387,19 +382,40 @@ class MarketplaceController extends Controller
                 'There is no delivery quote waiting for approval.'
             );
 
-            $lockedTransaction->update(['delivery_status' => 'agreed']);
+            $previousStatus = $lockedTransaction->delivery_status;
+            $previousDealStatus = $lockedTransaction->status;
+            $lockedTransaction->update([
+                'delivery_status' => 'agreed',
+                'status' => 'pickup_scheduled',
+            ]);
+            $dealEvents->record(
+                $lockedTransaction,
+                $farmer,
+                'delivery_assigned',
+                'delivery',
+                $previousStatus,
+                'agreed',
+            );
+            $dealEvents->record(
+                $lockedTransaction,
+                $farmer,
+                'delivery_assigned',
+                'deal',
+                $previousDealStatus,
+                'pickup_scheduled',
+            );
         });
 
         return redirect()->route('transactions.delivery', $transaction)
             ->with('status', 'Delivery quote approved. The buyer is responsible for the full delivery fee.');
     }
 
-    public function confirmDeliveryPickup(Transaction $transaction): RedirectResponse
+    public function confirmDeliveryPickup(Transaction $transaction, DealEventService $dealEvents): RedirectResponse
     {
         $farmer = Auth::user();
         abort_unless($farmer->role === 'farmer' && $transaction->farmer_id === $farmer->id, 403);
 
-        DB::transaction(function () use ($transaction, $farmer): void {
+        DB::transaction(function () use ($transaction, $farmer, $dealEvents): void {
             $lockedTransaction = Transaction::query()->lockForUpdate()->findOrFail($transaction->id);
             abort_unless(
                 $lockedTransaction->farmer_id === $farmer->id
@@ -408,17 +424,26 @@ class MarketplaceController extends Controller
                 'The delivery quote must be approved before pickup.'
             );
 
+            $previousStatus = $lockedTransaction->delivery_status;
             $lockedTransaction->update([
                 'delivery_status' => 'picked_up',
                 'delivery_picked_up_at' => now(),
             ]);
+            $dealEvents->record(
+                $lockedTransaction,
+                $farmer,
+                'crop_picked_up',
+                'delivery',
+                $previousStatus,
+                'picked_up',
+            );
         });
 
         return redirect()->route('transactions.delivery', $transaction)
             ->with('status', 'Crop pickup recorded.');
     }
 
-    public function confirmDelivery(Request $request, Transaction $transaction): RedirectResponse
+    public function confirmDelivery(Request $request, Transaction $transaction, DealEventService $dealEvents): RedirectResponse
     {
         $buyer = $request->user();
         abort_unless($buyer->role === 'buyer' && $transaction->buyer_id === $buyer->id, 403);
@@ -427,7 +452,7 @@ class MarketplaceController extends Controller
             'delivery_proof' => ['required', 'image', 'max:4096'],
         ]);
 
-        DB::transaction(function () use ($data, $transaction, $buyer): void {
+        DB::transaction(function () use ($data, $transaction, $buyer, $dealEvents): void {
             $lockedTransaction = Transaction::query()->lockForUpdate()->findOrFail($transaction->id);
             abort_unless(
                 $lockedTransaction->buyer_id === $buyer->id
@@ -437,22 +462,42 @@ class MarketplaceController extends Controller
             );
 
             $path = $data['delivery_proof']->store('delivery-proofs', config('filesystems.upload_disk'));
+            $previousStatus = $lockedTransaction->delivery_status;
+            $previousDealStatus = $lockedTransaction->status;
             $lockedTransaction->update([
                 'delivery_proof_path' => $path,
                 'delivery_status' => 'delivered',
+                'status' => 'completed',
                 'delivery_delivered_at' => now(),
                 'delivery_tracking_stopped_at' => $lockedTransaction->delivery_tracking_started_at
                     && ! $lockedTransaction->delivery_tracking_stopped_at
                     ? now()
                     : $lockedTransaction->delivery_tracking_stopped_at,
             ]);
+            $lockedTransaction->listing()->lockForUpdate()->firstOrFail()->update(['status' => 'completed']);
+            $dealEvents->record(
+                $lockedTransaction,
+                $buyer,
+                'delivery_completed',
+                'delivery',
+                $previousStatus,
+                'delivered',
+            );
+            $dealEvents->record(
+                $lockedTransaction,
+                $buyer,
+                'deal_completed',
+                'deal',
+                $previousDealStatus,
+                'completed',
+            );
         });
 
         return redirect()->route('transactions.delivery', $transaction)
-            ->with('status', 'Delivery recorded. Record the direct payment to the driver when it is paid.');
+            ->with('status', 'Delivery confirmed. The deal is complete; record the direct driver payment separately.');
     }
 
-    public function recordDeliveryPayment(Request $request, Transaction $transaction): RedirectResponse
+    public function recordDeliveryPayment(Request $request, Transaction $transaction, DealEventService $dealEvents): RedirectResponse
     {
         $buyer = $request->user();
         abort_unless($buyer->role === 'buyer' && $transaction->buyer_id === $buyer->id, 403);
@@ -462,7 +507,7 @@ class MarketplaceController extends Controller
             'delivery_payment_reference' => ['required_if:delivery_payment_method,upi', 'nullable', 'string', 'max:100'],
         ]);
 
-        DB::transaction(function () use ($data, $transaction, $buyer): void {
+        DB::transaction(function () use ($data, $transaction, $buyer, $dealEvents): void {
             $lockedTransaction = Transaction::query()->lockForUpdate()->findOrFail($transaction->id);
             abort_unless(
                 $lockedTransaction->buyer_id === $buyer->id
@@ -471,12 +516,22 @@ class MarketplaceController extends Controller
                 'Delivery must be confirmed before its payment can be recorded.'
             );
 
+            $previousStatus = $lockedTransaction->delivery_status;
             $lockedTransaction->update([
                 'delivery_status' => 'paid',
                 'delivery_payment_method' => $data['delivery_payment_method'],
                 'delivery_payment_reference' => $data['delivery_payment_reference'] ?? null,
                 'delivery_paid_at' => now(),
             ]);
+            $dealEvents->record(
+                $lockedTransaction,
+                $buyer,
+                'driver_payment_recorded',
+                'delivery',
+                $previousStatus,
+                'paid',
+                ['method' => $data['delivery_payment_method'], 'verified' => false],
+            );
         });
 
         return redirect()->route('transactions.delivery', $transaction)
