@@ -9,6 +9,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('/rates/bihar', [RateController::class, 'bihar']);
 Route::get('/rates/bihar/average', [RateController::class, 'average']);
+Route::get('/rates/bihar/reference', [RateController::class, 'reference']);
 
 Route::get('/listings', [ListingController::class, 'index']);
 

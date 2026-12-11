@@ -23,7 +23,7 @@ function setTableMessage(message) {
 
   const row = document.createElement("tr");
   const cell = document.createElement("td");
-  cell.colSpan = 6;
+  cell.colSpan = 7;
   cell.textContent = message;
   row.appendChild(cell);
   body.replaceChildren(row);
@@ -72,7 +72,7 @@ function renderRates(category = "all") {
     product.querySelector(".variety").textContent = rate.variety || "बिहार";
     row.appendChild(product);
 
-    [rate.min_price, rate.max_price].forEach((value) => {
+    [rate.min_price, rate.modal_price, rate.max_price].forEach((value) => {
       const cell = document.createElement("td");
       cell.className = "price";
       cell.textContent = formatCurrency(value);

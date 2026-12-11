@@ -107,9 +107,9 @@ Do not run migrations at container startup. After adding environment variables, 
 
 ## Mandi reference and minimum bid
 
-Each listing records the live official mandi modal reference and minimum valid bid available for the crop and district. Registered buyers cannot submit or accept a bid below the listing floor price. Farmers can still choose among all valid bids and accept the best offer. If live mandi data is unavailable, the system leaves the floor unset rather than inventing a government or market price.
+The home page shows Bihar mandi minimum, modal, and maximum prices from the rates API. Farmers can enter their own expected price or explicitly use the crop-and-district modal price as an editable suggestion. Buyers set their own offers; offers must meet the listing's recorded minimum bid. The mandi reference is guidance, not an automatically imposed sale price.
 
-The rates endpoint requires a data.gov.in API key to retrieve official data. Put your key in `.env` as `DATA_GOV_IN_API_KEY=your-key`, then run `php artisan config:clear` and `php artisan cache:clear`. Without a valid key, the endpoint can still respond successfully but may return an empty `data` array if the fallback provider is unavailable.
+`GET /api/rates/bihar?commodity=Wheat&district=Sheikhpura&limit=50` returns market rows, and `GET /api/rates/bihar/reference?commodity=Wheat&district=Sheikhpura` returns a modal reference and minimum-bid suggestion. Rates are cached for 30 minutes. The backend prefers the official data.gov.in Agmarknet API; configure `DATA_GOV_IN_API_KEY` in `.env` (and Vercel environment variables for production) to enable it. If the key is absent or the official API has no matching data, the backend uses its fallback provider when available and returns the provider's source/attribution. When neither source provides data, it does not invent a price.
 
 ## About Laravel
 

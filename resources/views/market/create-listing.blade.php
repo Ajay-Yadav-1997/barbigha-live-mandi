@@ -6,7 +6,8 @@
     <section class="card form-card">
         <h1>List your crop</h1>
         <p>Share your harvest with buyers looking for local produce.</p>
-        <form method="post" action="{{ route('listings.store') }}" enctype="multipart/form-data">
+        <form method="post" action="{{ route('listings.store') }}" enctype="multipart/form-data"
+            data-district="{{ auth()->user()->district ?: 'Sheikhpura' }}">
             @csrf
             <div class="field">
                 <label for="crop_name">Crop name</label>
@@ -27,6 +28,10 @@
             <div class="field">
                 <label for="expected_price">Expected price per quintal (optional)</label>
                 <input id="expected_price" name="expected_price" type="number" min="0" step="0.01" value="{{ old('expected_price') }}">
+                <span id="mandi-reference-hint" class="small muted" aria-live="polite">
+                    Enter a crop name to check its Bihar mandi reference. Your asking price stays editable.
+                </span>
+                <button id="use-mandi-reference" class="button secondary" type="button" hidden>Use suggested mandi price</button>
             </div>
             <div class="field">
                 <label for="quality_grade">Standardized quality grade</label>
@@ -50,3 +55,7 @@
         </form>
     </section>
 @endsection
+
+@push('scripts')
+    <script src="{{ asset('js/listing-price.js') }}" defer></script>
+@endpush

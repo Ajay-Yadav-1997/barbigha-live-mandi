@@ -26,7 +26,7 @@
             @endif
             <p><strong>Quality grade:</strong> Grade {{ $listing->quality_grade ?? 'A' }}</p>
             @if ($listing->reference_price_per_quintal)
-                <p><strong>Official mandi reference:</strong> ₹{{ number_format((float) $listing->reference_price_per_quintal, 2) }}/quintal</p>
+                <p><strong>Mandi reference (guide):</strong> ₹{{ number_format((float) $listing->reference_price_per_quintal, 2) }}/quintal. Farmer and buyer prices can be customized; buyer offers must meet the displayed minimum bid.</p>
             @endif
             @if ($listing->floor_price_per_quintal)
                 <p><strong>Minimum valid bid:</strong> ₹{{ number_format((float) $listing->floor_price_per_quintal, 2) }}/quintal
